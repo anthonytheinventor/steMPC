@@ -1,0 +1,181 @@
+{
+ "name": "Superior SteMPC",
+ "params": [
+  {
+   "key": "split",
+   "name": "Split",
+   "options": [
+    "6 stems",
+    "4 stems",
+    "Vocal + music",
+    "Drums only",
+    "Bass only",
+    "Vocals only"
+   ],
+   "default": "6 stems",
+   "automatable": false
+  },
+  {
+   "key": "phase",
+   "name": "Phase",
+   "options": [
+    "model",
+    "download",
+    "ready",
+    "work",
+    "done",
+    "error"
+   ],
+   "default": "error",
+   "automatable": false
+  },
+  {
+   "key": "progress",
+   "name": "Progress",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "status",
+   "name": "Status",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "detail",
+   "name": "Detail",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "path",
+   "name": "Folder",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "page",
+   "name": "Page",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "sample",
+   "name": "Sample",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "about",
+   "name": "About",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_1",
+   "name": "Row 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_2",
+   "name": "Row 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_3",
+   "name": "Row 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_4",
+   "name": "Row 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_5",
+   "name": "Row 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_6",
+   "name": "Row 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_7",
+   "name": "Row 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_8",
+   "name": "Row 8",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "up",
+   "name": "Up",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "prev",
+   "name": "Previous page",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "next",
+   "name": "Next page",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "start",
+   "name": "Start",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "cancel",
+   "name": "Cancel",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "download",
+   "name": "Download model",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  }
+ ]
+}

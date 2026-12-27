@@ -1,0 +1,27 @@
+{
+ "name": "Superior SteMPC",
+ "vendor": "jhirn",
+ "uid": "StMr",
+ "version": 1000,
+ "so": "superior-stempc.so",
+ "params": "params.json",
+ "layout": "layout.conf",
+ "art": "html",
+ "targets": [
+  "aarch64"
+ ],
+ "defines": {
+  "HAS_DISPLAY_REV": 1,
+  "PARAM_TEXT_MAX": 128
+ },
+ "build": {
+  "root": "..",
+  "sources": [
+   "plugin/engine.c"
+  ],
+  "cflags": [],
+  "libs": [
+   "-lm"
+  ]
+ }
+}

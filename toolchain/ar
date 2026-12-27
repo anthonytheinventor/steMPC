@@ -1,0 +1,2 @@
+#!/bin/sh
+exec ${MPC_PY:-python3} -m ziglang ar "$@"

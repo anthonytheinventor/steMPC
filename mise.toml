@@ -1,0 +1,101 @@
+#  superior-stempc tasks:  `mise tasks` to list,  `mise run <task>` to run.  The plugin tasks need Docker.
+#  Personal settings go in mise.local.toml (gitignored).
+
+[tools]
+go = "1.24"
+python = "3.12"
+lua = "5.4"
+stylua = "2"
+
+[env]
+STEMMER_REPO = "jhirn/superior-steMPC"
+
+# ------------------------------------------------------------------ build ---
+
+[tasks.build]
+description = "Build every piece"
+depends = ["build:engine", "build:service", "build:plugin"]
+
+[tasks."build:engine"]
+description = "Fetch the separation engine at its pinned commits, patch it and cross-compile it for the MPC"
+sources = ["build.sh", "patches/*", "toolchain/*"]
+outputs = ["build/bs_roformer-cli"]
+run = "./build.sh"
+
+[tasks."build:service"]
+description = "Cross-compile the service for the MPC (linux/arm64, static)"
+sources = ["service/*.go", "service/go.mod", "VERSION"]
+outputs = ["build/stemmerd"]
+run = '''
+VERSION="$(cat VERSION)+$(git describe --always --dirty 2>/dev/null || echo dev)"
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -C service -trimpath \
+  -ldflags "-s -w -X main.version=$VERSION" -o "$PWD/build/stemmerd" .
+echo "built build/stemmerd ($VERSION)"
+'''
+
+[tasks."build:plugin"]
+description = "Build the plugin and its screen artwork (Docker)"
+sources = ["plugin/*"]
+outputs = ["plugin/build/aarch64/superior-stempc.so"]
+run = 'bash "$(tools/openmpc.sh)/tools/build_port.sh" plugin/vst.json aarch64'
+
+# ------------------------------------------------------------- test & lint ---
+
+[tasks.test]
+description = "Run all tests (no hardware needed)"
+depends = ["test:service", "test:script", "test:plugin"]
+
+[tasks."test:service"]
+run = "go test -C service ./..."
+
+[tasks."test:script"]
+description = "Run the controller script against a stand-in for MPC"
+run = "mise exec -- lua tests/script_test.lua"
+
+[tasks."test:plugin"]
+description = "Open MPC's offline plugin test, on arm64 Linux (Docker)"
+run = 'bash "$(tools/openmpc.sh)/tools/test_port.sh" plugin/vst.json aarch64'
+
+[tasks.lint]
+description = "go vet, gofmt, luac syntax, stylua"
+run = [
+  "go vet -C service ./...",
+  "GOOS=linux GOARCH=arm64 go vet -C service ./...",
+  "test -z \"$(gofmt -l service)\" || { gofmt -l service; echo 'run: mise run fmt'; exit 1; }",
+  "mise exec -- luac -p script/*.lua tests/*.lua",
+  "sh -n tools/openmpc.sh && bash -n build.sh",
+  "stylua --check script tests",
+]
+
+[tasks.fmt]
+run = ["gofmt -w service", "stylua script tests"]
+
+[tasks.ci]
+description = "What CI runs"
+depends = ["lint", "test"]
+
+# ---------------------------------------------------------------- release ---
+
+[tasks.release]
+description = "Package the plugin folder as an Open MPC zip in dist/ and check it. The model is not in it."
+depends = ["build"]
+run = '''
+set -eu
+O=$(tools/openmpc.sh)
+VERSION=$(cat VERSION)
+mkdir -p dist/script dist/licenses
+cp script/superiorStempc.lua script/superiorStempc.ini dist/script/
+cp LICENSE dist/licenses/superior-stempc.txt
+cp build/engine/LICENSE dist/licenses/BSRoformer.cpp.txt
+cp build/ggml/LICENSE dist/licenses/ggml.txt
+cp build/stemmerd build/bs_roformer-cli plugin/build/aarch64/superior-stempc.so dist/
+python "$O/tools/release.py" --so dist/superior-stempc.so --skin "plugin/build/skin/jhirn - VST - Superior SteMPC" \
+  --entry plugin/build/pluginlist-entry.xml --version "${VERSION%%-*}" --id superior-stempc --repo "$STEMMER_REPO" --license MIT \
+  --extra dist/stemmerd:stemmerd --extra dist/bs_roformer-cli:bs_roformer-cli --extra dist/script:script --extra dist/licenses:licenses \
+  --user-data models --min-os 3.11 \
+  --about "Splits a sample into stems on the MPC and adds them to the sample pool." \
+  --requires "MPC Live III, MPC OS 3.11, with Preferences > Enhancements > Unverified Controller Scripts on. Downloads a 350 MB model on first use." \
+  -o dist
+python "$O/tools/catalog_check.py" dist/*-mpc-*.zip --expect-repo "$STEMMER_REPO"
+ls -l dist/*.zip
+'''

@@ -1,0 +1,57 @@
+# A release, from a tag (v0.1.0): built here, never on a laptop, with build provenance attested for the zip and every
+# binary in it (a signed statement, in Sigstore's public log, that this workflow at this commit built these exact bytes).
+# Check a download before installing it:
+#
+#   gh attestation verify <zip> --repo jhirn/superior-steMPC
+#
+# GitHub attests builds of public repositories; for a private one it needs an Enterprise plan, so the attest step fails
+# while this repository is private.
+#
+# It publishes a draft: download the zip from it, verify it, install it on an MPC, then publish.
+# The model is not part of a release: the plugin downloads it, and checks it against the SHA-256 in service/models.go.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # the draft release
+  id-token: write # Sigstore signing for the attestation
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag matches VERSION
+        run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)" || { echo "tag $GITHUB_REF_NAME, VERSION $(cat VERSION)"; exit 1; }
+      - uses: jdx/mise-action@v5
+      - name: Checks
+        run: mise run --jobs 1 ci
+      - name: Build and package
+        run: mise run --jobs 1 release
+      - name: Checksums
+        run: cd dist && sha256sum *-mpc-*.zip > SHA256SUMS && cat SHA256SUMS
+      - name: Attest the zip and the binaries in it
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            dist/*-mpc-*.zip
+            dist/superior-stempc.so
+            dist/stemmerd
+            dist/bs_roformer-cli
+      - name: Verify the attestation, as a user would
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify dist/*-mpc-*.zip --repo "${{ github.repository }}"
+      - name: Draft release with the changelog section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          printf '\nBuilt and attested by the release workflow: `gh attestation verify <zip> --repo %s`.\n\nSHA-256:\n```\n%s\n```\n' \
+            "${{ github.repository }}" "$(cat dist/SHA256SUMS)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*-mpc-*.zip dist/SHA256SUMS --draft --title "$GITHUB_REF_NAME" --notes-file notes.md

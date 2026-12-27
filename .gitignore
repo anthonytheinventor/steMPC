@@ -1,0 +1,7 @@
+/build/
+/models/
+/dist/
+/tmp/
+/plugin/build/
+mise.local.toml
+.DS_Store

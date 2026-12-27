@@ -1,0 +1,356 @@
+diff --git a/src/ggml-cpu/bsr_fast.h b/src/ggml-cpu/bsr_fast.h
+new file mode 100644
+index 0000000..cc8926d
+--- /dev/null
++++ b/src/ggml-cpu/bsr_fast.h
+@@ -0,0 +1,92 @@
++// Test kernels for Cortex-A76 (native fp16): GEMM, attention and gelu.
++#pragma once
++#if defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
++#include <arm_neon.h>
++#include <cstdlib>
++#include <cstring>
++#include <cmath>
++#include <algorithm>
++namespace bsr {
++constexpr int MR = 24, NR = 8, KC = 256, NB = 64;
++struct Src { const char * p; bool f16; size_t rs, cs; }; // rs: bytes per row, cs: bytes per k
++static inline bool on() { static bool v = !getenv("BSR_NOFAST"); return v; }
++struct Buf { void * p = nullptr; size_t n = 0; ~Buf() { free(p); }
++    float16_t * get(size_t c) { if (c > n) { free(p); p = nullptr; if (posix_memalign(&p, 64, c * 2 + 64)) abort(); n = c; } return (float16_t *) p; } };
++
++// rows [r0, r0+cnt) x k [k0, k0+kc) -> out[k*W + r], zero padded to W
++template <int W> static void pack(const Src & s, int64_t r0, int cnt, int64_t k0, int kc, float16_t * out) {
++    if (cnt < W) memset(out, 0, sizeof(float16_t) * W * kc);
++    float16_t t[KC + 8];
++    for (int r = 0; r < cnt; r++) {
++        const char * b = s.p + (r0 + r) * s.rs + k0 * s.cs; const float16_t * q = t;
++        if (s.f16 && s.cs == 2) q = (const float16_t *) b;
++        else if (!s.f16 && s.cs == 4) { const float * f = (const float *) b; int k = 0;
++            for (; k + 8 <= kc; k += 8) vst1q_f16(t + k, vcombine_f16(vcvt_f16_f32(vld1q_f32(f + k)), vcvt_f16_f32(vld1q_f32(f + k + 4))));
++            for (; k < kc; k++) t[k] = (float16_t) f[k]; }
++        else for (int k = 0; k < kc; k++) t[k] = s.f16 ? *(const float16_t *) (b + k * s.cs) : (float16_t) *(const float *) (b + k * s.cs);
++        for (int k = 0; k < kc; k++) out[(size_t) k * W + r] = q[k];
++    }
++}
++static inline void kern(int kc, const float16_t * a, const float16_t * x, float16_t * o) {
++    float16x8_t c[NR][3]; for (auto & j : c) for (auto & v : j) v = vdupq_n_f16(0);
++    for (int k = 0; k < kc; k++, a += MR, x += NR) {
++        const float16x8_t a0 = vld1q_f16(a), a1 = vld1q_f16(a + 8), a2 = vld1q_f16(a + 16), b = vld1q_f16(x);
++#define J(j) c[j][0] = vfmaq_laneq_f16(c[j][0], a0, b, j); c[j][1] = vfmaq_laneq_f16(c[j][1], a1, b, j); c[j][2] = vfmaq_laneq_f16(c[j][2], a2, b, j);
++        J(0) J(1) J(2) J(3) J(4) J(5) J(6) J(7)
++#undef J
++    }
++    for (int j = 0; j < NR; j++) for (int i = 0; i < 3; i++) vst1q_f16(o + j * MR + i * 8, c[j][i]);
++}
++// D[n][m] = sum_k A[m][k] * X[n][k]
++static void gemm(int64_t M, int64_t N, int64_t K, const Src & A, const Src & X, float * D, size_t ds) {
++    static thread_local Buf ba, bx; const int64_t mp = (M + MR - 1) / MR;
++    float16_t * pa = ba.get(mp * MR * KC), * px = bx.get(NB * KC); float16_t o[NR * MR];
++    for (int64_t k0 = 0; k0 < K; k0 += KC) { const int kc = (int) std::min<int64_t>(KC, K - k0);
++        for (int64_t i = 0; i < mp; i++) pack<MR>(A, i * MR, (int) std::min<int64_t>(MR, M - i * MR), k0, kc, pa + i * MR * kc);
++        for (int64_t n0 = 0; n0 < N; n0 += NB) { const int nb = (int) std::min<int64_t>(NB, N - n0);
++            for (int j = 0; j < nb; j += NR) pack<NR>(X, n0 + j, std::min(NR, nb - j), k0, kc, px + (size_t) j * kc);
++            for (int64_t i = 0; i < mp; i++) { const int mr = (int) std::min<int64_t>(MR, M - i * MR);
++                for (int j = 0; j < nb; j += NR) { kern(kc, pa + i * MR * kc, px + (size_t) j * kc, o);
++                    for (int c = 0; c < std::min(NR, nb - j); c++) { float * d = D + (n0 + j + c) * ds + i * MR; const float16_t * q = o + c * MR; int r = 0;
++                        for (; r + 8 <= mr; r += 8) { float16x8_t h = vld1q_f16(q + r); float32x4_t l = vcvt_f32_f16(vget_low_f16(h)), u = vcvt_f32_f16(vget_high_f16(h));
++                            if (k0) { l = vaddq_f32(l, vld1q_f32(d + r)); u = vaddq_f32(u, vld1q_f32(d + r + 4)); } vst1q_f32(d + r, l); vst1q_f32(d + r + 4, u); }
++                        for (; r < mr; r++) d[r] = (k0 ? d[r] : 0.f) + (float) q[r]; } } } } }
++}
++static void gelu_erf(int n, float * y, const float * x) { // Abramowitz-Stegun 7.1.26, |err| < 1.5e-7
++    const float32x4_t one = vdupq_n_f32(1), half = vdupq_n_f32(.5f); int i = 0;
++    auto f = [&](float32x4_t v) { const float32x4_t a = vabsq_f32(vmulq_n_f32(v, 0.70710678f)); const float32x4_t t = vdivq_f32(one, vfmaq_n_f32(one, a, 0.3275911f));
++        float32x4_t p = vfmaq_n_f32(vdupq_n_f32(-1.453152027f), t, 1.061405429f); p = vfmaq_f32(vdupq_n_f32(1.421413741f), p, t); p = vfmaq_f32(vdupq_n_f32(-0.284496736f), p, t); p = vfmaq_f32(vdupq_n_f32(0.254829592f), p, t);
++        const float32x4_t c = vmulq_f32(vmulq_f32(p, t), ggml_v_expf(vnegq_f32(vmulq_f32(a, a)))); // erfc(a)
++        const float32x4_t h = vmulq_f32(half, c); return vmulq_f32(v, vbslq_f32(vcltzq_f32(v), h, vsubq_f32(one, h))); };
++    for (; i + 4 <= n; i += 4) vst1q_f32(y + i, f(vld1q_f32(x + i)));
++    if (i < n) { float t[4] = {0,0,0,0}; memcpy(t, x + i, (n - i) * 4); vst1q_f32(t, f(vld1q_f32(t))); memcpy(y + i, t, (n - i) * 4); }
++}
++static bool attn(const ggml_compute_params * P, ggml_tensor * dst) {
++    const ggml_tensor * q = dst->src[0], * k = dst->src[1], * v = dst->src[2];
++    if (!on() || P->use_ref || dst->src[3] || dst->src[4] || q->type != GGML_TYPE_F32 || k->type != GGML_TYPE_F32 || v->type != GGML_TYPE_F32) return false;
++    if (q->ne[2] != k->ne[2] || q->ne[3] != k->ne[3] || q->ne[2] != v->ne[2] || q->ne[3] != v->ne[3] || q->nb[0] != 4 || k->nb[0] != 4 || v->nb[0] != 4) return false;
++    if (ggml_get_op_params_f32(dst, 1) != 0.0f) return false; // max_bias
++    const float scale = ggml_get_op_params_f32(dst, 0); const int64_t D = q->ne[0], DV = v->ne[0], TQ = q->ne[1], TK = k->ne[1], HN = q->ne[2], B = q->ne[3], tot = HN * B;
++    static thread_local Buf bs, bo; float * s = (float *) bs.get(2 * TK * TQ), * o = (float *) bo.get(2 * DV * TQ);
++    for (int64_t it = tot * P->ith / P->nth; it < tot * (P->ith + 1) / P->nth; it++) { const int64_t h = it % HN, b = it / HN;
++        const char * qp = (const char *) q->data + h * q->nb[2] + b * q->nb[3], * kp = (const char *) k->data + h * k->nb[2] + b * k->nb[3], * vp = (const char *) v->data + h * v->nb[2] + b * v->nb[3];
++        gemm(TK, TQ, D, { kp, false, k->nb[1], 4 }, { qp, false, q->nb[1], 4 }, s, TK);
++        for (int64_t t = 0; t < TQ; t++) { float * r = s + t * TK; ggml_vec_scale_f32(TK, r, scale); float mx = -INFINITY; ggml_vec_max_f32(TK, &mx, r); const double sum = ggml_vec_soft_max_f32(TK, r, r, mx); ggml_vec_scale_f32(TK, r, (float) (1.0 / sum)); }
++        gemm(DV, TQ, TK, { vp, false, 4, v->nb[1] }, { (const char *) s, false, (size_t) TK * 4, 4 }, o, DV);
++        for (int64_t t = 0; t < TQ; t++) memcpy((char *) dst->data + h * dst->nb[1] + t * dst->nb[2] + b * dst->nb[3], o + t * DV, DV * 4); }
++    return true;
++}
++} // namespace bsr
++extern "C" bool bsr_mul_mat(const ggml_compute_params * P, ggml_tensor * dst) {
++    const ggml_tensor * a = dst->src[0], * x = dst->src[1];
++    if (!bsr::on() || P->use_ref || a->type != GGML_TYPE_F16 || x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) return false;
++    if (a->ne[2] != 1 || a->ne[3] != 1 || a->nb[0] != 2 || a->ne[1] < 16 || !ggml_is_contiguous(x) || !ggml_is_contiguous(dst)) return false;
++    const int64_t M = a->ne[1], K = a->ne[0], N = x->ne[1] * x->ne[2] * x->ne[3]; if (N < 8 * P->nth) return false;
++    const int64_t c = (N / P->nth + 7) / 8 * 8, n0 = std::min(N, c * P->ith), n1 = P->ith == P->nth - 1 ? N : std::min(N, n0 + c);
++    if (n1 > n0) bsr::gemm(M, n1 - n0, K, { (const char *) a->data, true, a->nb[1], 2 }, { (const char *) x->data + n0 * x->nb[1], false, x->nb[1], 4 }, (float *) dst->data + n0 * M, M);
++    return true;
++}
++#else
++namespace bsr { static bool attn(const ggml_compute_params *, ggml_tensor *) { return false; } static inline bool on() { return false; } static void gelu_erf(int, float *, const float *) {} }
++extern "C" bool bsr_mul_mat(const ggml_compute_params *, ggml_tensor *) { return false; }
++#endif
+diff --git a/src/ggml-cpu/ggml-cpu.c b/src/ggml-cpu/ggml-cpu.c
+index eb8341c..b83739b 100644
+--- a/src/ggml-cpu/ggml-cpu.c
++++ b/src/ggml-cpu/ggml-cpu.c
+@@ -1,3 +1,4 @@
++#define _GNU_SOURCE
+ #define _CRT_SECURE_NO_DEPRECATE // Disables "unsafe" warnings on Windows
+ #define _USE_MATH_DEFINES // For M_PI on MSVC
+ 
+@@ -1242,9 +1243,11 @@ static void ggml_compute_forward_mul_mat_one_chunk(
+     }
+ }
+ 
++bool bsr_mul_mat(const struct ggml_compute_params * params, struct ggml_tensor * dst);
+ void ggml_compute_forward_mul_mat(
+         const struct ggml_compute_params * params,
+               struct ggml_tensor * dst) {
++    if (bsr_mul_mat(params, dst)) return;
+ 
+     const struct ggml_tensor * src0 = dst->src[0];
+     const struct ggml_tensor * src1 = dst->src[1];
+@@ -3026,6 +3029,14 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
+     ggml_backend_cpu_riscv64_spacemit_set_numa_thread_affinity(state->ith);
+ #else
+     set_numa_thread_affinity(state->ith);
++#ifdef __linux__
++    // test patch: BSR_PIN="4,5,6,7" gives each worker its own core
++    cpu_set_t bsr_old; int bsr_pinned = 0;
++    { const char * e = getenv("BSR_PIN"); 
++      if (e && *e) { for (int i = 0; i < state->ith && e; i++) { e = strchr(e, ','); if (e) e++; }
++        if (e) { sched_getaffinity(0, sizeof bsr_old, &bsr_old); cpu_set_t s1; CPU_ZERO(&s1); CPU_SET(atoi(e), &s1);
++          bsr_pinned = sched_setaffinity(0, sizeof s1, &s1) == 0; } } }
++#endif
+ #endif
+ 
+     struct ggml_compute_params params = {
+@@ -3087,6 +3098,10 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
+     ggml_backend_cpu_riscv64_spacemit_clear_numa_thread_affinity_threaded(state->ith);
+ #endif
+ 
++    
++#ifdef __linux__
++    if (bsr_pinned) sched_setaffinity(0, sizeof bsr_old, &bsr_old);
++#endif
+     return 0;
+ }
+ 
+diff --git a/src/ggml-cpu/ggml-cpu.cpp b/src/ggml-cpu/ggml-cpu.cpp
+index 128883b..74c7cd6 100644
+--- a/src/ggml-cpu/ggml-cpu.cpp
++++ b/src/ggml-cpu/ggml-cpu.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "ggml-backend.h"
+ #include "ggml-backend-impl.h"
+ #include "ggml-cpu.h"
+@@ -223,7 +224,7 @@ ggml_backend_t ggml_backend_cpu_init(void) {
+         return NULL;
+     }
+ 
+-    ctx->n_threads           = GGML_DEFAULT_N_THREADS;
++    ctx->n_threads           = (getenv("BSR_THREADS") ? atoi(getenv("BSR_THREADS")) : GGML_DEFAULT_N_THREADS);
+     ctx->threadpool          = NULL;
+     ctx->work_data           = NULL;
+     ctx->work_size           = 0;
+diff --git a/src/ggml-cpu/ops.cpp b/src/ggml-cpu/ops.cpp
+index 74611dc..045919a 100644
+--- a/src/ggml-cpu/ops.cpp
++++ b/src/ggml-cpu/ops.cpp
+@@ -7,6 +7,7 @@
+ #include "ggml.h"
+ #include "unary-ops.h"
+ #include "vec.h"
++#include "bsr_fast.h"
+ 
+ #include <algorithm>
+ #include <cfloat>
+@@ -2359,7 +2360,7 @@ static void ggml_compute_forward_gelu_erf_f32(
+         const int i2 = (ir - i3*ne02*ne01)/ne01;
+         const int i1 = (ir - i3*ne02*ne01 - i2*ne01);
+ 
+-        ggml_vec_gelu_erf_f32(nc,
++        (bsr::on() ? bsr::gelu_erf : ggml_vec_gelu_erf_f32)(nc,
+                 (float *) ((char *) dst->data  + i3*nb3  + i2*nb2  + i1*nb1),
+                 (float *) ((char *) src0->data + i3*nb03 + i2*nb02 + i1*nb01));
+ 
+@@ -9054,6 +9055,7 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+ void ggml_compute_forward_flash_attn_ext(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
++    if (bsr::attn(params, dst)) return;
+     switch (dst->op_params[3]) {
+         case GGML_PREC_DEFAULT:
+         case GGML_PREC_F32:
+diff --git a/src/ggml-vulkan/ggml-vulkan.cpp b/src/ggml-vulkan/ggml-vulkan.cpp
+index 1b1150e..d0ffd4d 100644
+--- a/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -3754,6 +3754,14 @@ static void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         l_align = 128;
+         m_align =  64;
+         s_align =  32;
++        // Mali test: BSR_VK_MM="block,BM,BN,BK,WM,WN,WMITER,TM,TN" -> one small tile for everything
++        if (const char * mm = getenv("BSR_VK_MM")) {
++            uint32_t v[9]; if (sscanf(mm, "%u,%u,%u,%u,%u,%u,%u,%u,%u", v,v+1,v+2,v+3,v+4,v+5,v+6,v+7,v+8) == 9) {
++                s_warptile = { v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], 1, subgroup_size_8 };
++                s_wg_denoms = { v[1], v[2], 1 };
++                for (uint32_t t = 0; t < GGML_TYPE_COUNT; ++t) { device->mul_mat_l[t] = false; device->mul_mat_m[t] = false; device->mul_mat_s[t] = true; }
++            }
++        }
+ 
+         for (uint32_t i = 0; i < GGML_TYPE_COUNT; ++i) {
+             ggml_type t = (ggml_type)i;
+@@ -7335,6 +7343,7 @@ static void ggml_vk_dispatch_pipeline(ggml_backend_vk_context* ctx, vk_context&
+                                 0,
+                                 { descriptor_set },
+                                 {});
++    { static bool tr = getenv("BSR_VK_TRACE") != nullptr; if (tr) fprintf(stderr, "DISP %s wg %u %u %u\n", pipeline->name.c_str(), wg0, wg1, wg2); }
+     subctx->s->buffer->buf.dispatch(wg0, wg1, wg2);
+ }
+ 
+@@ -15747,7 +15756,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     // Estimate the amount of matmul work by looking at the weight matrix size, and submit every 100MB
+     // (and scaled down based on model size, so smaller models submit earlier).
+     // Also submit at least every 100 nodes, in case there are workloads without as much matmul.
+-    int nodes_per_submit = 100;
++    int nodes_per_submit = getenv("BSR_VK_NODES") ? atoi(getenv("BSR_VK_NODES")) : 100;
+     int submitted_nodes = 0;
+     int submit_count = 0;
+     uint64_t mul_mat_bytes = 0;
+diff --git a/src/ggml-vulkan/vulkan-shaders/mul_mm.comp b/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+index f39410d..9a1faeb 100644
+--- a/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
++++ b/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+@@ -126,6 +126,43 @@ layout (constant_id = 3) const uint BK = 16;  // Assumed to be 32 if working wit
+ #define SHMEM_STRIDE (BK / 2 + 1)
+ #endif
+ 
++#if defined(ALIGNED) && !defined(COOPMAT) && !defined(MUL_MAT_ID) && (defined(DATA_A_F32) || defined(DATA_A_F16))
++// Mali path: each invocation owns one 4x4 output block, reads straight from the
++// buffers (shared memory is ordinary memory on Mali) and keeps few registers live.
++void main() {
++    const uint batch_idx = gl_WorkGroupID.z + p.base_work_group_z;
++    const uint batch_idx_a = (batch_idx / p.ne12 / p.broadcast3) * p.ne02 + (batch_idx % p.ne12) / p.broadcast2;
++    const uint blocks_m = (p.M + BM - 1) / BM;
++    const uint ik = gl_WorkGroupID.x / blocks_m;
++    const uint tm = BM / 4;
++    const uint r = (gl_WorkGroupID.x % blocks_m) * BM + (gl_LocalInvocationID.x % tm) * 4;
++    const uint c = gl_WorkGroupID.y * BN + (gl_LocalInvocationID.x / tm) * 4;
++    if (r >= p.M || c >= p.N) return;
++    const uvec4 rr = min(uvec4(r, r + 1, r + 2, r + 3), uvec4(p.M - 1));
++    const uvec4 cc = min(uvec4(c, c + 1, c + 2, c + 3), uvec4(p.N - 1));
++    const uint k0 = ik * p.k_split / 4;
++    const uint k1 = min(p.K, (ik + 1) * p.k_split) / 4;
++    uvec4 ia = (batch_idx_a * p.batch_stride_a + rr * p.stride_a) / 4 + k0;
++    uvec4 ib = (batch_idx   * p.batch_stride_b + cc * p.stride_b) / 4 + k0;
++    vec4 s0 = vec4(0), s1 = vec4(0), s2 = vec4(0), s3 = vec4(0);
++    for (uint k = k0; k < k1; k += 4) {
++        FLOAT_TYPEV4 t0 = FLOAT_TYPEV4(0), t1 = FLOAT_TYPEV4(0), t2 = FLOAT_TYPEV4(0), t3 = FLOAT_TYPEV4(0);
++        [[unroll]] for (uint u = 0; u < 4; u++) {
++            const FLOAT_TYPEV4 a0 = FLOAT_TYPEV4(data_a[ia.x + u]), a1 = FLOAT_TYPEV4(data_a[ia.y + u]);
++            const FLOAT_TYPEV4 a2 = FLOAT_TYPEV4(data_a[ia.z + u]), a3 = FLOAT_TYPEV4(data_a[ia.w + u]);
++            #define COL(t, i) { const FLOAT_TYPEV4 b = FLOAT_TYPEV4(data_b[i + u]); \
++                [[unroll]] for (uint e = 0; e < 4; e++) t = fma(FLOAT_TYPEV4(a0[e], a1[e], a2[e], a3[e]), FLOAT_TYPEV4(b[e]), t); }
++            COL(t0, ib.x) COL(t1, ib.y) COL(t2, ib.z) COL(t3, ib.w)
++        }
++        s0 += vec4(t0); s1 += vec4(t1); s2 += vec4(t2); s3 += vec4(t3);
++        ia += 4; ib += 4;
++    }
++    const uint o = p.batch_stride_d * (batch_idx + ik * p.num_batches) + r;
++    const uint nr = min(4, p.M - r), nc = min(4, p.N - c);
++    #define PUT(j, s) if (j < nc) { [[unroll]] for (uint e = 0; e < 4; e++) if (e < nr) data_d[o + (c + j) * p.stride_d + e] = D_TYPE(s[e]); }
++    PUT(0, s0) PUT(1, s1) PUT(2, s2) PUT(3, s3)
++}
++#else
+ shared FLOAT_TYPEV2 buf_a[BM * SHMEM_STRIDE];
+ shared FLOAT_TYPEV2 buf_b[BN * SHMEM_STRIDE];
+ 
+@@ -456,3 +493,4 @@ void main() {
+     }
+ #endif // COOPMAT
+ }
++#endif // Mali path
+diff --git a/src/ggml-vulkan/vulkan-shaders/rms_norm.comp b/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
+index 55b89f1..187fd0a 100644
+--- a/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
++++ b/src/ggml-vulkan/vulkan-shaders/rms_norm.comp
+@@ -30,7 +30,7 @@ layout (binding = 6) readonly buffer R_I {uvec2 rope_data_i[];}; // indices for
+ #endif
+ 
+ #extension GL_EXT_control_flow_attributes : enable
+-#define BLOCK_SIZE 512
++#define BLOCK_SIZE 128
+ 
+ layout (constant_id = 1) const bool do_multiply = false;
+ 
+@@ -62,7 +62,7 @@ void rms_norm(uint num_iters) {
+ #endif
+     FLOAT_TYPE sum = FLOAT_TYPE(0.0f); // partial sum for thread in warp
+ 
+-    [[unroll]] for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
++    for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
+         FLOAT_TYPE xi = FLOAT_TYPE(0);
+         if (col < ncols) {
+             xi = FLOAT_TYPE(data_a[a_offset + col]);
+@@ -87,14 +87,14 @@ void rms_norm(uint num_iters) {
+ 
+     if (do_multiply) {
+         if (ncols > p.ne10) {
+-            [[unroll]] for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
++            for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
+                 if (col >= ncols) {
+                     continue;
+                 }
+                 data_d[d_offset + col] = D_TYPE(scale * FLOAT_TYPE(data_a[a_offset + col]) * FLOAT_TYPE(data_b[b_offset + fastmod(col, p.ne10)]));
+             }
+         } else {
+-            [[unroll]] for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
++            for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
+                 if (col >= ncols) {
+                     continue;
+                 }
+@@ -102,7 +102,7 @@ void rms_norm(uint num_iters) {
+             }
+         }
+     } else {
+-        [[unroll]] for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
++        for (uint col = tid, idx = 0; idx < num_iters; col += BLOCK_SIZE, ++idx) {
+             if (col >= ncols) {
+                 continue;
+             }
+@@ -126,25 +126,5 @@ void main() {
+     // instantiate the rms_norm function for several different
+     // dimensions, to allow loop unrolling
+     uint num_blocks = (p.ne00 + BLOCK_SIZE - 1) / BLOCK_SIZE;
+-    if (num_blocks > 32) {
+-        rms_norm(num_blocks);
+-    } else if (num_blocks > 16) {
+-        rms_norm(32);
+-    } else if (num_blocks > 12) {
+-        rms_norm(16);
+-    } else if (num_blocks > 10) {
+-        rms_norm(12);
+-    } else if (num_blocks > 8) {
+-        rms_norm(10);
+-    } else if (num_blocks > 4) {
+-        rms_norm(8);
+-    } else if (num_blocks == 4) {
+-        rms_norm(4);
+-    } else if (num_blocks == 3) {
+-        rms_norm(3);
+-    } else if (num_blocks == 2) {
+-        rms_norm(2);
+-    } else if (num_blocks == 1) {
+-        rms_norm(1);
+-    }
++    rms_norm(num_blocks);
+ }
