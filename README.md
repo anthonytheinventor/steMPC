@@ -7,21 +7,27 @@
 > [!NOTE]
 > Not released yet. See [docs/RELEASING.md](docs/RELEASING.md) for what is left.
 
-**Pull the drums out of a dusty loop. Lift the bassline. Flip the vocal.** steMPC runs a modern AI separation model right on your
-MPC and drops the finished stems into your project's sample pool, ready to chop.
+<p align="center"><img src="docs/images/split.png" width="760" alt="The SPLIT screen: the project's sample pool on the left, six stem buttons and SPLIT on the right"></p>
 
-## Why not just use the built-in Stems?
+## Why steMPC?
 
-Because of how it sounds. To our ears steMPC gives **much better quality than Akai's native separation**: cleaner drums, fuller
-bass, vocals with less of the band left behind. And you wait about as long for it.
+**The stems sound vastly better.** Better than the MPC's native separation, and better than the stem splitters in most desktop
+software. steMPC runs open source models from the BS-RoFormer family, the design that
+[took first place](https://arxiv.org/abs/2309.02612) for music separation in the 2023 Sound Demixing Challenge.
+
+**You get up to 6 stems, not 4.** Guitar and piano come out on their own instead of being buried in "other".
+
+**You choose the model.** Native Stems gives you one. steMPC gives you 62 open models to experiment with. Try a few on the same
+sample, switch whenever you like, and keep the one that sounds best to you.
 
 | | Native Stems | steMPC |
 |---|---|---|
 | Stems | 4 | **up to 6**: drums, bass, vocals, guitar, piano, other |
 | The same 15 s sample on an MPC Live III | about 52 s | about 55 s |
+| Models to choose from | 1 | **62** |
 | Hear the stems before you use them | | **yes, in the plugin** |
 
-*Times are from one sample on one Live III. The quality verdict is from listening, not a lab test. Try it on your own records.*
+*Times are from one sample on one Live III. The sound quality is our verdict from listening.*
 
 ## What you get
 
@@ -34,6 +40,8 @@ bass, vocals with less of the band left behind. And you wait about as long for i
 - **Always know where you are.** Percent done and time left, measured on your MPC as it works. Cancel whenever you like.
 - **Yours to keep.** The stems are 24-bit WAVs, also kept in `Samples/steMPC` on the sample's drive. Your original is never changed.
 - **Private.** Your samples never leave the MPC.
+
+<p align="center"><img src="docs/images/splitting.png" width="760" alt="A split at 35%, with 28 seconds left and a cancel button"></p>
 
 ## Install
 
@@ -61,11 +69,13 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 
 ## Models
 
+<p align="center"><img src="docs/images/models.png" width="760" alt="The MODELS screen: each model with its size, number of stems and license"></p>
+
 The **MODELS** tab lists the models with their size, number of stems and license. At the top it says which one is selected, how much
 room your models take and how much is left. Tap a model to see what it does, who made it and where it comes from. Press **INSTALL** to
 download it, **SELECT** to split with it, and **REMOVE** to get the room back.
 
-| Model | Gives | Size | Licence |
+| Model | Gives | Size | License |
 |---|---|---|---|
 | BS-RoFormer SW | drums, bass, vocals, guitar, piano, other | 350 MB | none stated |
 | BS-RoFormer Vocals, by anvuew | vocals, music | 102 MB | GPL-3.0 |
@@ -76,7 +86,7 @@ download it, **SELECT** to split with it, and **REMOVE** to get the room back.
 
 > [!IMPORTANT]
 > The models are made by others and downloaded from Hugging Face, not from us. Some are for non-commercial use only, and many state no
-> licence at all. Check that before you release music made with one.
+> license at all. Check that before you release music made with one.
 
 ## Good to know
 
