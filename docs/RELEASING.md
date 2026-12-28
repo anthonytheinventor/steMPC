@@ -6,7 +6,8 @@ this commit, built these exact files.
 ## Before the first public release
 
 - [ ] **The model's licence.** The publisher of the default model states none. Get permission, or make a clearly licensed model the
-      default (`service/models.go`). Open MPC's reviewers send licence doubts to a maintainer.
+      default (`tools/models.py`, first in the list). Open MPC's reviewers send licence doubts to a maintainer.
+- [ ] The catalogue's models without a licence, and the non-commercial ones: decide whether to keep offering them.
 - [ ] [docs/device-test.md](device-test.md) on a Live III, with the GitHub-built zip.
 - [ ] Make this repository public. The catalog needs it, and GitHub only attests builds of private repositories on Enterprise plans.
 - [ ] A screenshot from the MPC in `docs/screenshots/`, and `screenshot` in the catalog entry, pinned to the release tag.
@@ -28,7 +29,8 @@ Once the first release is public, open a pull request on open-mpc/mpc-vst-plugin
 
 The automatic check lists "network", "runs programs" and "loads code at runtime". What to tell the reviewer:
 
-- **Network:** the service downloads the model from one fixed address, only when the user presses the button, and checks its SHA-256.
+- **Network:** the service downloads models from huggingface.co, only when the user presses the button: from a fixed list with pinned revisions and
+  SHA-256, or from links the user wrote in a file, checked against the SHA-256 Hugging Face gives. Models are data, not programs.
   The plugin itself only uses a local socket.
 - **Runs programs:** the plugin starts the service, and the service starts the engine.
 - **Loads code at runtime:** part of ggml, the engine's library, for loading GPU backends. We build it with the CPU only and don't use it.

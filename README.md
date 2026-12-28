@@ -25,7 +25,9 @@ bass, vocals with less of the band left behind. And you wait about as long for i
 
 ## What you get
 
-- **Six ways to split.** 6 stems, 4 stems, vocal + music, or just the drums, the bass or the vocals.
+- **Six ways to split.** 6 stems, 4 stems, vocals + music, or just the drums, the bass or the vocals.
+- **Pick your model.** 62 to choose from: all-round stems, vocals, instrumentals, lead and backing vocals, de-reverb, denoise. Start
+  with a recommended one, browse them all, or add your own from a link.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
 - **Listen first, listen after.** Preview a sample before you split it, and every stem when it's done.
 - **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
@@ -47,7 +49,7 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
 3. Add **steMPC** as an insert effect on any track. A drum or keygroup track is a natural home. The track's own sound passes
    through unchanged.
-4. Open the **MODELS** tab and press **DOWNLOAD**. It's 350 MB, once.
+4. Open the **MODELS** tab, pick a model and press **DOWNLOAD**. The 6-stem one is 350 MB, once.
 5. **Restart the MPC one more time.** This connects steMPC to the sample pool. If you split something before that, nothing is
    lost: press **ADD TO POOL** after the restart.
 
@@ -57,11 +59,34 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 2. Pick it, choose a split, press **SPLIT**.
 3. The stems appear in the pool, and in the list. Tap one and press **PLAY**, or go straight to your pads.
 
+## Models
+
+The **MODELS** tab shows what each model does, who made it, its size and its licence, with a code that opens its Hugging Face page on
+your phone. It also shows how much room your models take and how much is left. Press **USE** to switch between the ones you have, and
+**REMOVE** to get the room back.
+
+| Recommended | Gives | Size | Licence |
+|---|---|---|---|
+| BS-RoFormer SW | drums, bass, vocals, guitar, piano, other | 350 MB | none stated |
+| BS-RoFormer Vocals, by anvuew | vocals, music | 102 MB | GPL-3.0 |
+| Mel-Band Kim, by Kimberley Jensen | vocals, music | 457 MB | MIT |
+| De-Reverb, by anvuew | the dry sound, the reverb | 181 MB | GPL-3.0 |
+
+**VIEW ALL** lists every model we found that steMPC's engine can run. Most models on Hugging Face are of other kinds, and can't.
+
+**Your own model:** open **MY MODELS** once. That makes the file `Samples/steMPC/My models.txt` on the internal drive. Put a Hugging Face
+link in it, one per line, and open MY MODELS again. The link has to lead to a BS-RoFormer or Mel-Band RoFormer file for BSRoformer.cpp
+that ends in `.gguf`, in its FP16 or BF16 version. You can name its stems: `<link> = Vocals, Music`.
+
+> [!IMPORTANT]
+> The models are made by others and downloaded from Hugging Face, not from us. Some are for non-commercial use only, and many state no
+> licence at all. Check that before you release music made with one.
+
 ## Good to know
 
 - **Not for use while you play.** A split uses the MPC's four fast cores, and stops playback when it starts.
 - Longer samples take longer: one minute of audio took about 4 minutes on a Live III. Every split takes the same time, however
-  many stems you ask for.
+  many stems you ask for. The models we timed took about the same.
 - WAV files up to 6 minutes, at any sample rate. Stems are 44.1 kHz. Silent stems are left out.
 - PLAY plays the first minute of a sample, through the track steMPC is on.
 
@@ -75,22 +100,20 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 | Stop playback first | Stop the sequence and press SPLIT again |
 | Not enough free memory | Close other plugins or use a shorter sample |
 | Download failed | Check the network and press DOWNLOAD again; it carries on where it stopped |
+| This version is too compressed | Your link leads to a Q8, Q5 or Q4 file. Use the FP16 or BF16 one |
 
 The service's log: `journalctl -u stempc`.
 
 ## Uninstall
 
 Remove it while the MPC is on and the plugin was used in the last few minutes, and the controller script goes with it within a
-minute. Otherwise delete `MPC Documents/Devices/steMPC` too; left behind, it does nothing. The downloaded model is in the
+minute. Otherwise delete `MPC Documents/Devices/steMPC` too; left behind, it does nothing. The downloaded models are in the
 plugin folder, under `models`.
 
 ## Roadmap
 
 1. Put the stems on a new track, with pads assigned.
-2. Choose from several models, each with its licence shown:
-   - Mel-Band RoFormer for vocal and instrumental splits: often reported to give drier, cleaner vocals. Speed, licence and
-     engine support still to be tested.
-   - A permissively licensed 4-stem BS-RoFormer.
+2. A permissively licensed 4-stem BS-RoFormer.
 3. Only if listening tests justify it, since each needs a second engine and a blend adds each model's full run time:
    - HTDemucs (4 or 6 stems), alone or blended with RoFormer.
    - SCNet or MDX23C, for blends that catch missed transients.
@@ -110,7 +133,8 @@ steMPC's own code is [MIT](LICENSE). It builds on:
 - [BS-RoFormer](https://github.com/lucidrains/BS-RoFormer) (MIT), the model architecture's open implementation
 - [Open MPC](https://github.com/open-mpc/mpc-vst-plugins), the plugin wrapper, screen builder and installer
 
-**The model** (BS-RoFormer SW, 6 stems) is a separate download, not part of this project. Its publisher states no licence for the
-weights, so check whether your use is allowed.
+**The models** are separate downloads, not part of this project, each under its author's own terms. The MODELS tab shows what is stated.
+
+Not affiliated with or endorsed by Hugging Face.
 
 Not affiliated with or endorsed by Akai Professional or inMusic. MPC is their trademark.

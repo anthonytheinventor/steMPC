@@ -17,11 +17,10 @@ import (
 )
 
 type service struct {
-	mu        sync.Mutex
-	dir, run  string
-	script    string // the controller script's folder in MPC's Devices folder
-	models    []model
-	mi        int // the chosen model
+	mu       sync.Mutex
+	dir, run string
+	script   string // the controller script's folder in MPC's Devices folder
+	shelf
 	pool      []poolSample
 	top       int    // the list's first row
 	focus     string // turn to this sample's page when it shows up
@@ -33,9 +32,6 @@ type service struct {
 	status    string
 	detail    string
 	prog      float64
-	dl        string // none, busy, installed
-	dlText    string
-	dlProg    float64
 	sample    string // the picked sample's file
 	name      string // and its name in the pool
 	info      wavInfo
@@ -56,18 +52,13 @@ type service struct {
 	link      int // is the controller script there: 0 not known yet, 1 yes, -1 no
 }
 
-func (s *service) model() model     { return s.models[s.mi] }
-func (s *service) modelDir() string { return filepath.Join(s.dir, "models") }
-
 // settle sets the phase for when nothing is going on.
 func (s *service) settle() {
-	s.prog, s.detail, s.dlProg, s.dlText = 0, "", 0, ""
-	s.dl = "none"
+	s.prog, s.detail = 0, ""
 	if !s.model().installed(s.modelDir()) {
 		s.phase, s.status = "model", ""
 		return
 	}
-	s.dl = "installed"
 	if s.pending && len(s.stems) > 0 {
 		s.phase, s.status = "saved", fmt.Sprintf("%d stems saved, not in the pool yet", len(s.stems))
 		s.detail = "Press ADD TO POOL to add them to this project"
@@ -92,16 +83,9 @@ func (s *service) publish() {
 	put("status", s.status)
 	put("detail", s.detail)
 	put("progress", fmt.Sprintf("%.3f", s.prog))
-	put("dl", s.dl)
-	put("dltext", s.dlText)
-	put("dlprogress", fmt.Sprintf("%.3f", s.dlProg))
 	put("preview", strconv.Itoa(s.preview))
 	put("playto", s.playTo)
-	m := s.model()
-	put("mname", m.Name)
-	put("mabout", m.About)
-	put("msize", fmt.Sprintf("%d MB download", m.Size/1000000))
-	put("mlicence", "Licence: "+m.Licence)
+	s.putModels(put)
 	put("path", s.poolTitle())
 	put("page", fmt.Sprintf("%d / %d", s.top/rows+1, max(1, (len(s.pool)+rows-1)/rows)))
 	name, about := "Nothing picked", ""
@@ -149,13 +133,21 @@ func (s *service) command(c string) {
 	case "page":
 		s.page(n)
 		return
+	case "mpage":
+		s.turn(n)
+		return
+	case "view":
+		s.see(n)
+		return
 	case "stop":
 		s.preview = 0
 		return
 	case "cancel":
 		if s.cancel != nil {
 			s.cancel()
-			s.status = "Cancelling"
+			if !s.dlBusy {
+				s.status = "Cancelling"
+			}
 		}
 		return
 	}
@@ -165,10 +157,16 @@ func (s *service) command(c string) {
 	switch f[0] {
 	case "row":
 		s.pick(n - 1)
-	case "split":
-		if n >= 0 && n < len(splits) {
-			s.split = n
+	case "opt":
+		if n > 0 && n <= len(s.model().splits()) {
+			s.split = n - 1
 		}
+	case "model":
+		s.lookAt(n - 1)
+	case "use":
+		s.useModel(s.looked())
+	case "remove", "keep", "delete":
+		s.discard(f[0])
 	case "play":
 		if s.sample == "" {
 			s.status = "Pick a sample first"
@@ -177,8 +175,8 @@ func (s *service) command(c string) {
 		s.previews++
 		go s.doPreview(s.sample, arg, s.previews)
 	case "download":
-		if !s.model().installed(s.modelDir()) {
-			s.dl = "busy"
+		if m := s.looked(); m.Size > 0 && !m.installed(s.modelDir()) {
+			s.dlBusy, s.sure, s.dlText, s.dlProg = true, false, "Connecting", 0
 			s.background(s.doDownload)
 		}
 	case "pool":
@@ -220,7 +218,9 @@ func (s *service) doPreview(path, to string, id int) {
 func (s *service) background(job func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
-	s.prog, s.detail = 0, ""
+	if !s.dlBusy {
+		s.prog, s.detail = 0, ""
+	}
 	go func() {
 		err := job(ctx)
 		stopped := ctx.Err() != nil
@@ -228,16 +228,22 @@ func (s *service) background(job func(context.Context) error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.cancel, s.seen = nil, time.Now()
+		dl := s.dlBusy
+		s.dlBusy = false
 		switch {
+		case dl: // the SPLIT tab stays as it is, unless its first model came in
+			s.dlText, s.dlProg = "", 0
+			if err != nil && !stopped {
+				log.Print(err)
+				s.dlText = err.Error()
+			} else if err == nil {
+				s.useModel(s.looked())
+			}
 		case stopped && s.phase != "saved":
 			s.settle()
 			if s.phase == "ready" {
 				s.status = "Cancelled"
 			}
-		case err != nil && s.dl == "busy":
-			log.Print(err)
-			s.settle()
-			s.dlText = err.Error()
 		case err != nil:
 			log.Print(err)
 			s.phase, s.status, s.detail, s.prog = "error", "That didn't work", err.Error(), 0
@@ -254,7 +260,9 @@ func (s *service) show(phase, status, detail string, p float64) {
 }
 
 func (s *service) doDownload(ctx context.Context) error {
-	m := s.model()
+	s.mu.Lock()
+	m := s.looked()
+	s.mu.Unlock()
 	show := func(text string, p float64) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -262,8 +270,7 @@ func (s *service) doDownload(ctx context.Context) error {
 		s.publish()
 	}
 	var shown time.Time
-	show("Connecting", 0)
-	err := m.download(ctx, s.modelDir(), func(n int64) {
+	return m.download(ctx, s.modelDir(), func(n int64) {
 		if n == m.Size {
 			show("Checking the download", 1)
 		} else if time.Since(shown) > 300*time.Millisecond {
@@ -271,17 +278,11 @@ func (s *service) doDownload(ctx context.Context) error {
 			show(fmt.Sprintf("%d of %d MB", n/1000000, m.Size/1000000), float64(n)/float64(m.Size))
 		}
 	})
-	if err == nil {
-		s.mu.Lock()
-		s.settle()
-		s.mu.Unlock()
-	}
-	return err
 }
 
 func (s *service) doSplit(ctx context.Context) error {
 	s.mu.Lock()
-	src, name, sp, m := s.sample, s.name, splits[s.split], s.model()
+	src, name, sp, m := s.sample, s.name, s.model().splits()[s.split], s.model()
 	taken := map[string]bool{}
 	for _, p := range s.pool {
 		taken[p.name] = true

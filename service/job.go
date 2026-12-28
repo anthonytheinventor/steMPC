@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,13 +35,48 @@ type split struct {
 	parts []part
 }
 
-var splits = []split{
-	{"6 stems", []part{{"Drums", []string{"Drums"}}, {"Bass", []string{"Bass"}}, {"Vocals", []string{"Vocals"}}, {"Guitar", []string{"Guitar"}}, {"Piano", []string{"Piano"}}, {"Other", []string{"Other"}}}},
-	{"4 stems", []part{{"Drums", []string{"Drums"}}, {"Bass", []string{"Bass"}}, {"Vocals", []string{"Vocals"}}, {"Other", nil}}},
-	{"Vocal + music", []part{{"Vocals", []string{"Vocals"}}, {"Music", nil}}},
-	{"Drums only", []part{{"Drums", []string{"Drums"}}}},
-	{"Bass only", []part{{"Bass", []string{"Bass"}}}},
-	{"Vocals only", []part{{"Vocals", []string{"Vocals"}}}},
+const maxSplits = 6
+
+// names are the stems a model gives, what is left over included.
+func (m model) names() []string {
+	if m.Rest == "" {
+		return m.Stems
+	}
+	return append(append([]string(nil), m.Stems...), m.Rest)
+}
+
+func only(n string) split { return split{n + " only", []part{{n, []string{n}}}} }
+
+func (m model) has(names ...string) bool {
+	for _, n := range names {
+		if !slices.Contains(m.names(), n) {
+			return false
+		}
+	}
+	return true
+}
+
+// splits are the choices a model allows, at most maxSplits.
+func (m model) splits() (l []split) {
+	names := m.names()
+	all := split{fmt.Sprintf("%d stems", len(names)), nil}
+	for _, n := range names {
+		all.parts = append(all.parts, part{n, []string{n}})
+	}
+	if len(names) == 2 {
+		all.name = names[0] + " + " + strings.ToLower(names[1])
+	}
+	if m.has("Drums", "Bass", "Vocals") && len(names) > 4 {
+		four := []part{{"Drums", []string{"Drums"}}, {"Bass", []string{"Bass"}}, {"Vocals", []string{"Vocals"}}, {"Other", nil}}
+		return []split{all, {"4 stems", four}, {"Vocals + music", []part{four[2], {"Music", nil}}}, only("Drums"), only("Bass"), only("Vocals")}
+	}
+	l = append(l, all)
+	for _, n := range names {
+		if len(names) > 1 && len(l) < maxSplits {
+			l = append(l, only(n))
+		}
+	}
+	return
 }
 
 type stem struct{ l, r []float32 }
@@ -118,7 +154,7 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 	if w.seconds() > maxSeconds {
 		return nil, nil, fmt.Errorf("too long: the limit is %d minutes", maxSeconds/60)
 	}
-	if need := 900 + int(w.seconds()/60*450); memAvailableMB() < need {
+	if need := 550 + int(m.Size/1e6) + int(w.seconds()/60*450); memAvailableMB() < need {
 		return nil, nil, fmt.Errorf("not enough free memory: %d MB needed", need)
 	}
 	work, err := os.MkdirTemp(dir, "work-")
@@ -144,6 +180,9 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 	raw := make([]stem, len(m.Stems))
 	for i := range raw {
 		p := filepath.Join(work, fmt.Sprintf("out_stem_%d.wav", i))
+		if len(raw) == 1 {
+			p = filepath.Join(work, "out.wav")
+		}
 		if raw[i].l, raw[i].r, err = readStereo(p); err != nil {
 			return nil, nil, fmt.Errorf("the engine's output is missing: %w", err)
 		}
@@ -152,7 +191,19 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 		}
 		os.Remove(p)
 	}
-	out := mix(sp, m.Stems, raw)
+	if m.Rest != "" {
+		if l, r, err = readStereo(in); err != nil {
+			return nil, nil, err
+		}
+		for _, o := range raw {
+			for i := range l {
+				l[i] -= o.l[i]
+				r[i] -= o.r[i]
+			}
+		}
+		raw = append(raw, stem{l, r})
+	}
+	out := mix(sp, m.names(), raw)
 	// one gain for all of them, so they still add up to the original
 	var top float32
 	for _, o := range out {

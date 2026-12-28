@@ -36,13 +36,21 @@ shown before the first chunk is done.
 only 16-bit float (`F16`) models use. Audio is processed in 4-second chunks with a 0.33 s crossfade, about 13.6 s per chunk.
 The GPU was tried and was slower.
 
-**Splits.** The model always makes six stems. Splits with fewer parts add stems together, so they take the same time.
+**Models.** `service/catalog.json` lists them, written by `tools/models.py`: each a file on Hugging Face at a pinned revision, with its size
+and SHA-256. Its stem names come from the author's config. The user's own links are looked up when tapped: one request gives size, checksum
+and revision, and the start of the file tells whether the engine can run it. Nothing is asked of Hugging Face before a tap. Many models
+come as `BF16`, which the fast kernels don't take; the service turns those into `F16` after the download, in place, since both use two bytes.
+On a test mix the converted model's output was 58 dB from the original's.
+
+**Splits.** A model always makes all its stems. Splits with fewer parts add stems together, so they take the same time. For a model that
+only gives one, such as the vocals, what is left of the sample is the other.
 When the stems would clip, all of them are turned down by the same amount, so they still add up to the original.
 
 ## Measured on an MPC Live III, MPC OS 3.11
 
 | | |
 |---|---|
+| 8 s sample (3 chunks), engine only | BS-RoFormer Vocals 42 s, Mel-Band Kim 47 s, Mel-Band Deux 54 s |
 | 15 s sample, 6 stems | 55 s |
 | 1 minute sample, 6 stems | 3.9 min |
 | Engine memory | about 750 MB for 15 s, 1 GB for 1 minute |

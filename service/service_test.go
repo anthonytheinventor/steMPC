@@ -82,8 +82,8 @@ func TestMix(t *testing.T) {
 	for i := range in {
 		in[i] = stem{[]float32{float32(int(1) << i)}, []float32{0}}
 	}
-	want := map[string][]float32{"6 stems": {2, 1, 8, 16, 32, 4}, "4 stems": {2, 1, 8, 4 + 16 + 32}, "Vocal + music": {8, 55}, "Drums only": {2}, "Bass only": {1}, "Vocals only": {8}}
-	for _, sp := range splits {
+	want := map[string][]float32{"6 stems": {1, 2, 4, 8, 16, 32}, "4 stems": {2, 1, 8, 4 + 16 + 32}, "Vocals + music": {8, 55}, "Drums only": {2}, "Bass only": {1}, "Vocals only": {8}}
+	for _, sp := range models[0].splits() {
 		out := mix(sp, names, in)
 		for i, w := range want[sp.name] {
 			if len(out) != len(want[sp.name]) || out[i].l[0] != w {
@@ -137,15 +137,12 @@ func TestFindFile(t *testing.T) {
 }
 
 func TestDownload(t *testing.T) {
-	body := make([]byte, 700000)
-	for i := range body {
-		body[i] = byte(i * 7)
-	}
+	body := testGGUF("bs_roformer", 1, ggmlF16, 350000)
 	cut := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cut { // the first answer breaks off
 			cut = false
-			w.Header().Set("Content-Length", "700000")
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			w.Write(body[:300000])
 			return
 		}
@@ -156,14 +153,14 @@ func TestDownload(t *testing.T) {
 	src := filepath.Join(d, "src")
 	os.WriteFile(src, body, 0644)
 	sum, _ := fileSHA(src)
-	m := model{File: "m.gguf", URL: srv.URL, SHA256: sum, Size: int64(len(body))}
+	m := model{ID: "m", URL: srv.URL, SHA256: sum, Size: int64(len(body))}
 	if err := m.download(context.Background(), d, func(int64) {}); err != nil || !m.installed(d) {
 		t.Fatal(err)
 	}
 	if got, _ := fileSHA(m.path(d)); got != sum {
 		t.Fatal("wrong content")
 	}
-	m.File, m.SHA256 = "bad.gguf", "00"
+	m.ID, m.SHA256 = "bad", "00"
 	if err := m.download(context.Background(), d, func(int64) {}); err == nil || m.installed(d) {
 		t.Fatal("a wrong checksum was accepted")
 	}
@@ -220,9 +217,13 @@ func newTestService(t *testing.T) (*service, string) {
 	if err := writeWav(filepath.Join(music, "My Beat.wav"), x, x, false, 1); err != nil {
 		t.Fatal(err)
 	}
-	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), models: []model{m}, link: 1, seen: time.Now()}
+	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), shelf: shelf{models: []model{m}, used: m.ID, look: m.ID}, link: 1, seen: time.Now()}
 	s.drives = func() []string { return []string{music} }
 	s.pool = []poolSample{{"My Beat", 48000, filepath.Join(music, "My Beat.wav")}}
+	t.Cleanup(func() { // before the folder goes: nothing left running may write to it
+		s.mu.Lock()
+		time.Sleep(20 * time.Millisecond)
+	})
 	s.settle()
 	return s, music
 }
@@ -275,7 +276,7 @@ func TestWholeSplit(t *testing.T) {
 	defer stop()
 	go scriptStandIn(ctx, s)
 	s.command("row 1")
-	s.command("split 1")
+	s.command("opt 2")
 	s.command("start")
 	s.waitPhase(t, "done")
 	if s.status != "4 stems added to the pool" || s.link != 1 {

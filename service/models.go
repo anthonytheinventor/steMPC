@@ -3,38 +3,62 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"syscall"
 	"time"
 )
 
+// model is a file on Hugging Face at a pinned revision. Rest is what remains of the sample once the engine's Stems are
+// taken out; "" for a model whose stems already add up to all of it.
 type model struct {
-	ID, Name, File, URL, SHA256 string
-	Size                        int64
-	Stems                       []string // the engine's output order
-	About, Licence              string
+	ID, Name, By, Repo, Rev, File string
+	SHA256, URL, Local            string
+	Size                          int64
+	Stems                         []string // the engine's output order
+	Rest, About, Licence          string
+	Top                           bool   // recommended
+	QR                            int    // the page's picture in the plugin's strip, 0 = none
+	Link                          string // as written in the user's list, for a model of their own
 }
 
-// The first is the default. The SW weights have no stated licence: private use only until that changes.
-var models = []model{{
-	ID: "sw6", Name: "BS-RoFormer SW", File: "bs_roformer_sw_6stem-F16.gguf",
-	URL:    "https://huggingface.co/studio409/BSRoformer-SW-6Stem-GGUF/resolve/main/bs_roformer_sw_6stem-F16.gguf",
-	SHA256: "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a", Size: 350443040,
-	Stems: []string{"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"}, About: "6 stems: drums, bass, vocals, guitar, piano, other", Licence: "not stated by its publisher",
-}}
+//go:embed catalog.json
+var catalogJSON []byte
 
-func (m model) path(dir string) string { return filepath.Join(dir, m.File) }
+// models is written by tools/models.py. The first is the default.
+var models = func() (l []model) {
+	if err := json.Unmarshal(catalogJSON, &l); err != nil {
+		panic(err)
+	}
+	return
+}()
+
+func (m model) url() string {
+	if m.URL != "" {
+		return m.URL
+	}
+	return "https://huggingface.co/" + m.Repo + "/resolve/" + m.Rev + "/" + (&url.URL{Path: m.File}).EscapedPath()
+}
+
+func (m model) path(dir string) string {
+	if m.Local != "" {
+		return filepath.Join(dir, m.Local)
+	}
+	return filepath.Join(dir, m.ID+".gguf")
+}
 
 // installed means the full size is there: the checksum was checked before the file got its name.
 func (m model) installed(dir string) bool {
 	st, err := os.Stat(m.path(dir))
-	return err == nil && st.Size() == m.Size
+	return err == nil && m.Size > 0 && st.Size() == m.Size
 }
 
 func fileSHA(path string) (string, error) {
@@ -94,6 +118,10 @@ func (m model) download(ctx context.Context, dir string, progress func(done int6
 		os.Remove(part)
 		return errors.New("the downloaded model is not the expected file; it was deleted")
 	}
+	if err := toF16(part); err != nil {
+		os.Remove(part)
+		return err
+	}
 	return os.Rename(part, m.path(dir))
 }
 
@@ -102,7 +130,7 @@ func (m model) fetch(ctx context.Context, part string, have int64, progress func
 	defer stop()
 	stall := time.AfterFunc(30*time.Second, stop)
 	defer stall.Stop()
-	req, err := http.NewRequestWithContext(ctx, "GET", m.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", m.url(), nil)
 	if err != nil {
 		return have, err
 	}

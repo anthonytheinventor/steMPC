@@ -10,7 +10,7 @@
 # It publishes a draft: download the zip from it, verify it, install it on an MPC, then publish.
 # Started by hand (gh workflow run release.yml) it is a dry run: it builds and checks the same zip and keeps it with the
 # run, but attests and publishes nothing.
-# The model is not part of a release: the plugin downloads it, and checks it against the SHA-256 in service/models.go.
+# No model is part of a release: the plugin downloads them, and checks each against the SHA-256 in service/catalog.json.
 name: release
 
 on:

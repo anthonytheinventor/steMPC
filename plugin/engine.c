@@ -22,15 +22,20 @@
 
 #define RUN_DIR "/run/stempc"
 #define ROWS 8
+#define PAGES 3 /* pictures in qr.png after the empty one */
 #define TXT 128
 #define FADE 256 /* frames, so a stopped preview doesn't click */
 
-enum { T_STATUS, T_DETAIL, T_PATH, T_PAGE, T_SAMPLE, T_ABOUT, T_DLTEXT, T_MNAME, T_MABOUT, T_MSIZE, T_MLICENCE, T_COUNT };
-static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "page", "sample", "about", "dltext", "mname", "mabout", "msize", "mlicence"};
+enum { T_STATUS, T_DETAIL, T_PATH, T_PAGE, T_SAMPLE, T_ABOUT, T_DLTEXT, T_MNAME, T_MABOUT, T_MBY, T_MLICENCE, T_MLINK, T_MDISK, T_MPAGE, T_UMODEL, T_COUNT };
+static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "page", "sample", "about", "dltext", "mname", "mabout", "mby", "mlicence", "mlink", "mdisk", "mpage", "umodel"};
+
+/* the lists: the pool, the models, and the ways to split. The service has "row1", MPC "row_1". */
+enum { L_ROW, L_MROW, L_OPT, L_COUNT };
+static const char *LISTS[L_COUNT] = {"row", "mrow", "opt"}, *TAPS[L_COUNT] = {"row", "model", "opt"};
 
 typedef struct {
-    char text[T_COUNT][TXT], row[ROWS][TXT], playto[24];
-    int on[ROWS], phase, dl, preview;
+    char text[T_COUNT][TXT], row[L_COUNT][ROWS][TXT], playto[24];
+    int on[L_COUNT][ROWS], phase, dl, view, qr, preview;
     float progress, dlprogress;
 } view_t;
 
@@ -43,7 +48,7 @@ typedef struct {
 typedef struct {
     pthread_mutex_t mu;
     pthread_t th;
-    int started, quit, split;
+    int started, quit;
     unsigned rev;
     view_t v;
     int sock;
@@ -54,7 +59,20 @@ typedef struct {
 } st_t;
 
 static const char *PHASES[] = {"model", "ready", "work", "done", "saved", "error"};
-static const char *DLS[] = {"none", "busy", "installed"};
+static const char *DLS[] = {"unknown", "none", "part", "busy", "installed", "used", "sure"};
+#define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
+
+/* "row3" or "row3_on" (with sep "_": "row_3"): which list, which row; rest is what follows the number */
+static int list_key(const char *k, const char *sep, int *row, const char **rest) {
+    for (int l = 0; l < L_COUNT; l++) {
+        size_t n = strlen(LISTS[l]), m = strlen(sep);
+        if (strncmp(k, LISTS[l], n) || strncmp(k + n, sep, m) || k[n + m] < '1' || k[n + m] >= '1' + ROWS) continue;
+        *row = k[n + m] - '1';
+        *rest = k + n + m + 1;
+        return l;
+    }
+    return -1;
+}
 
 static void send_cmd(st_t *s, const char *c) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
@@ -101,15 +119,19 @@ static void parse(char *b, view_t *v) {
         if (!strcmp(l, "progress")) v->progress = strtof(e, NULL);
         else if (!strcmp(l, "dlprogress")) v->dlprogress = strtof(e, NULL);
         else if (!strcmp(l, "preview")) v->preview = atoi(e);
+        else if (!strcmp(l, "view")) v->view = atoi(e);
+        else if (!strcmp(l, "qr")) v->qr = atoi(e);
         else if (!strcmp(l, "playto")) snprintf(v->playto, sizeof v->playto, "%s", e);
         else if (!strcmp(l, "dl")) {
-            for (int i = 0; i < 3; i++) if (!strcmp(e, DLS[i])) v->dl = i;
+            for (int i = 0; i < COUNT(DLS); i++) if (!strcmp(e, DLS[i])) v->dl = i;
         } else if (!strcmp(l, "phase")) {
             for (int i = 0; i < 6; i++) if (!strcmp(e, PHASES[i])) v->phase = i;
-        } else if (!strncmp(l, "row", 3) && l[3] >= '1' && l[3] < '1' + ROWS) {
-            int i = l[3] - '1';
-            if (!l[4]) put(v->row[i], e);
-            else if (!strcmp(l + 4, "_on")) v->on[i] = *e == '1';
+        } else {
+            int i;
+            const char *rest;
+            int k = list_key(l, "", &i, &rest);
+            if (k >= 0 && !*rest) put(v->row[k][i], e);
+            else if (k >= 0 && !strcmp(rest, "_on")) v->on[k][i] = *e == '1';
         }
     }
 }
@@ -159,7 +181,7 @@ static void *worker(void *p) {
         }
         view_t v;
         memset(&v, 0, sizeof v);
-        char b[4096];
+        char b[16384];
         int fd = open(RUN_DIR "/state", O_RDONLY | O_CLOEXEC);
         ssize_t n = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
         if (fd >= 0) close(fd);
@@ -220,19 +242,24 @@ static void destroy(void *i) {
 
 static void midi(void *i, const uint8_t *m, int n) { (void)i, (void)m, (void)n; }
 
+/* buttons that send their own name */
+static const char *PLAIN[] = {"start", "cancel", "download", "use", "remove", "keep", "delete"};
+static const char *TAPPED[] = {"prev", "next", "mprev", "mnext", "play", "halt", "addpool"};
+
 static void set_param(void *inst, const char *key, const char *val) {
     st_t *s = inst;
     char c[48];
-    if (!strcmp(key, "split")) {
-        pthread_mutex_lock(&s->mu);
-        s->split = atoi(val);
-        s->rev++;
-        pthread_mutex_unlock(&s->mu);
+    int i;
+    const char *rest;
+    if (!strcmp(key, "view")) {
+        snprintf(c, sizeof c, "view %d", atoi(val));
+        send_cmd(s, c);
         return;
     }
     if (atof(val) < 0.5) return; /* the rest are taps */
-    if (!strncmp(key, "row_", 4)) {
-        snprintf(c, sizeof c, "row %d", atoi(key + 4));
+    int l = list_key(key, "_", &i, &rest);
+    if (l >= 0) {
+        snprintf(c, sizeof c, "%s %d", TAPS[l], i + 1);
         send_cmd(s, c);
     } else if (!strcmp(key, "play")) {
         snprintf(c, sizeof c, "play %s", s->id);
@@ -243,13 +270,9 @@ static void set_param(void *inst, const char *key, const char *val) {
     } else if (!strcmp(key, "addpool")) send_cmd(s, "pool");
     else if (!strcmp(key, "prev")) send_cmd(s, "page -1");
     else if (!strcmp(key, "next")) send_cmd(s, "page 1");
-    else if (!strcmp(key, "download")) send_cmd(s, "download");
-    else if (!strcmp(key, "cancel")) send_cmd(s, "cancel");
-    else if (!strcmp(key, "start")) {
-        snprintf(c, sizeof c, "split %d", s->split);
-        send_cmd(s, c);
-        send_cmd(s, "start");
-    }
+    else if (!strcmp(key, "mprev")) send_cmd(s, "mpage -1");
+    else if (!strcmp(key, "mnext")) send_cmd(s, "mpage 1");
+    else for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) send_cmd(s, key);
 }
 
 static int get_param(void *inst, const char *key, char *b, int n) {
@@ -259,19 +282,23 @@ static int get_param(void *inst, const char *key, char *b, int n) {
     const view_t *v = &s->v;
     const char *t = NULL;
     if (!strcmp(key, "display_rev")) r = snprintf(b, n, "%u", s->rev);
-    else if (!strcmp(key, "split")) r = snprintf(b, n, "%d", s->split);
+    else if (!strcmp(key, "view")) r = snprintf(b, n, "%d", v->view);
+    else if (!strcmp(key, "qr")) r = snprintf(b, n, "%.4f", (float)v->qr / PAGES);
     else if (!strcmp(key, "phase")) r = snprintf(b, n, "%d", v->phase);
     else if (!strcmp(key, "progress")) r = snprintf(b, n, "%.4f", v->progress);
     else if (!strcmp(key, "dlprogress")) r = snprintf(b, n, "%.4f", v->dlprogress);
     else if (!strcmp(key, "dl")) r = snprintf(b, n, "%d", v->dl);
     else if (!strcmp(key, "playing")) r = snprintf(b, n, "%d", atomic_load(&s->playing));
-    else if (!strncmp(key, "row_", 4) && key[4] >= '1' && key[4] < '1' + ROWS) {
-        int i = key[4] - '1';
-        if (!key[5]) t = v->row[i];
-        else if (!strcmp(key + 5, "_on")) r = snprintf(b, n, "%d", v->on[i]);
-    } else if (!strcmp(key, "prev") || !strcmp(key, "next") || !strcmp(key, "start") || !strcmp(key, "cancel") ||
-               !strcmp(key, "download") || !strcmp(key, "play") || !strcmp(key, "halt") || !strcmp(key, "addpool")) r = snprintf(b, n, "0");
-    else for (int i = 0; i < T_COUNT; i++) if (!strcmp(key, TEXTS[i])) t = v->text[i];
+    else {
+        int i;
+        const char *rest;
+        int l = list_key(key, "_", &i, &rest);
+        if (l >= 0 && !*rest) t = v->row[l][i];
+        else if (l >= 0 && !strcmp(rest, "_on")) r = snprintf(b, n, "%d", v->on[l][i]);
+        for (i = 0; i < T_COUNT; i++) if (!strcmp(key, TEXTS[i])) t = v->text[i];
+        for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) r = snprintf(b, n, "0");
+        for (i = 0; i < COUNT(TAPPED); i++) if (!strcmp(key, TAPPED[i])) r = snprintf(b, n, "0");
+    }
     if (t) r = snprintf(b, n, "%s", *t ? t : " ");
     pthread_mutex_unlock(&s->mu);
     return r;
