@@ -117,7 +117,7 @@ func (s *service) discard(what string) {
 		return
 	}
 	s.sure = false
-	for _, p := range []string{m.path(s.modelDir()), m.path(s.modelDir()) + ".part"} {
+	for _, p := range []string{m.path(s.modelDir()), m.path(s.modelDir()) + ".part", m.path(s.modelDir()) + ".new"} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			s.dlText = err.Error()
 			return
@@ -277,8 +277,8 @@ func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 	}
 	if s.more {
 		row(o, "model", false, "more", "Show fewer")
-	} else {
-		row(o, "model", false, "more", fmt.Sprintf("View %d more", len(s.models)-len(l)))
+	} else if n := len(s.models) - len(l); n > 0 {
+		row(o, "model", false, "more", fmt.Sprintf("View %d more", n))
 	}
 
 	put("umodel", s.model().Name)

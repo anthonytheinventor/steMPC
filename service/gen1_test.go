@@ -1,0 +1,135 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func asGen1(t *testing.T) {
+	was := gen1
+	gen1 = true
+	t.Cleanup(func() { gen1 = was })
+}
+
+func TestLineup(t *testing.T) {
+	was := gen1
+	gen1 = false
+	if len(lineup(models)) != len(models) {
+		t.Error("models are missing")
+	}
+	gen1 = was
+	asGen1(t)
+	l := lineup(models)
+	if len(l) != len(eightBit) || l[0].ID != "sw6" || l[0].Eight != eightBit["sw6"] || models[0].Eight != 0 {
+		t.Fatal(l)
+	}
+	for _, m := range l { // never under the F16 file's name
+		if filepath.Base(m.path("models")) != m.ID+"-8bit.gguf" {
+			t.Error(m.path("models"))
+		}
+	}
+	s := service{dir: t.TempDir(), shelf: shelf{models: l, used: "sw6"}}
+	var o strings.Builder
+	s.putModels(func(k, v string) {}, &o)
+	if strings.Contains(o.String(), "View") {
+		t.Error("there is nothing more to view", o.String())
+	}
+}
+
+// The download is F16; what stays is the smaller file the engine made from it.
+func TestDownloadGen1(t *testing.T) {
+	asGen1(t)
+	body := testGGUF("bs_roformer", 6, ggmlF16, 1000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
+	defer srv.Close()
+	d := t.TempDir()
+	dir := filepath.Join(d, "models")
+	src := filepath.Join(d, "src")
+	os.WriteFile(src, body, 0644)
+	sum, _ := fileSHA(src)
+	cli := func(text string) { os.WriteFile(filepath.Join(d, "bs_roformer-cli"), []byte("#!/bin/sh\n"+text), 0755) }
+	left := func() string {
+		l, _ := os.ReadDir(dir)
+		n := []string{}
+		for _, e := range l {
+			n = append(n, e.Name())
+		}
+		return strings.Join(n, " ")
+	}
+	m := model{ID: "m", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Eight: 5}
+	cli("echo half > \"$3\"; echo 'no good'; exit 1\n")
+	if err := m.download(context.Background(), dir, func(int64) {}); err == nil || !strings.Contains(err.Error(), "no good") || m.installed(dir) || left() != "m-8bit.gguf.part" {
+		t.Fatal(err, left())
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer stop()
+	cli("echo half > \"$3\"; exec sleep 30\n")
+	if err := m.download(ctx, dir, func(int64) {}); err != ctx.Err() || err == nil || left() != "m-8bit.gguf.part" {
+		t.Fatal(err, left())
+	}
+	cli("[ \"$1\" = -make ] && cmp -s \"$2\" \"" + src + "\" && echo four > \"$3\"\n")
+	converted := false
+	if err := m.download(context.Background(), dir, func(n int64) { converted = converted || n < 0 }); err != nil || !converted || !m.installed(dir) || left() != "m-8bit.gguf" {
+		t.Fatal(err, converted, left())
+	}
+}
+
+// Stems made in two runs keep their balance: a loud one that isn't wanted yet still counts for the gain.
+func TestSplitGen1(t *testing.T) {
+	asGen1(t)
+	s, music := newTestService(t)
+	loud, _, err := readStereo(filepath.Join(music, "My Beat.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range loud {
+		loud[i] = 1.6
+	}
+	if err := writeWav(filepath.Join(s.dir, "loud.wav"), loud, loud, true, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Bass is loud, the others are the sample itself
+	os.WriteFile(filepath.Join(s.dir, "bs_roformer-cli"), []byte("#!/bin/sh\nd=$(dirname \"$0\")\necho $BSR_THREADS >> $d/runs\nfor i in 1 2 3 4 5; do cp \"$2\" \"${3%.wav}_stem_$i.wav\"; done\ncp $d/loud.wav \"${3%.wav}_stem_0.wav\"\n"), 0755)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go scriptStandIn(ctx, s)
+	dir := filepath.Join(music, "Samples", "steMPC", "My Beat")
+	peak := func(stem string) float32 {
+		t.Helper()
+		l, r, err := readStereo(filepath.Join(dir, "My Beat "+stem+" (BS-RoFormer SW).wav"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stemPeak(l, r)
+	}
+	s.command("row 1")
+	for _, o := range []string{"opt 2", "opt 4", "opt 5", "opt 6"} { // leaves Drums and Vocals
+		s.command(o)
+	}
+	s.command("start")
+	s.waitPhase(t, "done")
+	l, _ := filepath.Glob(filepath.Join(dir, "*.wav"))
+	if s.status != "2 stems added to the pool" || len(l) != 2 {
+		t.Fatal(s.status, s.detail, l)
+	}
+	if p := peak("Vocals"); p < 0.12 || p > 0.13 { // 0.2 / 1.6
+		t.Error("Vocals", p)
+	}
+	s.command("opt 2") // Bass too
+	s.command("start")
+	s.waitPhase(t, "done")
+	if p := peak("Bass"); p < 0.99 || p > 1 {
+		t.Error("Bass", p)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.dir, "runs")); string(b) != "4\n4\n" {
+		t.Error("runs with threads", string(b))
+	}
+}
+
+func stemPeak(l, r []float32) float32 { return stem{l, r}.peak() }

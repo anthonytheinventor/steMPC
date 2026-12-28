@@ -385,7 +385,9 @@ func (s *service) doDownload(ctx context.Context) error {
 	}
 	var shown time.Time
 	return m.download(ctx, s.modelDir(), func(n int64) {
-		if n == m.Size {
+		if n < 0 {
+			show("Converting it for this MPC", 1)
+		} else if n == m.Size {
 			show("Checking the download", 1)
 		} else if time.Since(shown) > 300*time.Millisecond {
 			shown = time.Now()

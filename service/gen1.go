@@ -1,0 +1,69 @@
+package main
+
+// The 32-bit MPCs (Gen1: One, One+, Live, Live II, X, Key and Force). They have an engine of their own (engine-gen1/), which
+// answers the same command line as bs_roformer-cli but runs only the models below, with 8-bit weights.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+var gen1 = runtime.GOARCH == "arm"
+
+// eightBit has the models that engine runs, and how large each is once its weights are 8-bit.
+var eightBit = map[string]int64{"sw6": 179451520}
+
+// lineup is the models this MPC can run.
+func lineup(all []model) (l []model) {
+	if !gen1 {
+		return all
+	}
+	for _, m := range all {
+		if m.Eight = eightBit[m.ID]; m.Eight > 0 {
+			l = append(l, m)
+		}
+	}
+	return
+}
+
+// toEight turns the downloaded F16 file into the smaller one the Gen1 engine reads, and removes the download.
+func toEight(ctx context.Context, dir, from, to string) error {
+	made := to + ".new"
+	c := exec.CommandContext(ctx, filepath.Join(filepath.Dir(dir), "bs_roformer-cli"), "-make", from, made)
+	log := &tail{}
+	c.Stdout, c.Stderr = log, log
+	err := c.Run()
+	if ctx.Err() != nil {
+		os.Remove(made)
+		return ctx.Err()
+	}
+	if err != nil {
+		os.Remove(made)
+		return fmt.Errorf("the model couldn't be converted: %v: %s", err, log.last())
+	}
+	if err := os.Rename(made, to); err != nil {
+		return err
+	}
+	return os.Remove(from)
+}
+
+// needMB is the free memory a split needs.
+func needMB(m model, seconds float64) int {
+	if gen1 { // the engine takes 90 MB and stops when less than 200 MB are free
+		return 350 + int(seconds/60*90)
+	}
+	return 550 + int(m.Size/1e6) + int(seconds/60*450)
+}
+
+// usualChunk is how long a chunk takes with 6 stems, until this run has shown it.
+var usualChunk = func() time.Duration {
+	if gen1 {
+		return 38500 * time.Millisecond // on an MPC One+
+	}
+	return 7 * time.Second // on an MPC Live III
+}()
