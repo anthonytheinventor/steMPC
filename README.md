@@ -30,15 +30,13 @@ sample, switch whenever you like, and keep the one that sounds best to you.
 ## What you get
 
 - **Take only what you need.** Switch each stem on or off: drums, bass, vocals, guitar, piano, other.
-- **Pick your model.** 62 to choose from: all-round stems, vocals, instrumentals, lead and backing vocals, de-reverb, denoise. Start
-  with one of the four it shows first, or browse them all.
+- **Pick your model.** Choose from open source models readily available on Hugging Face, with additional models coming soon.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
 - **Listen first, listen after.** Turn on AUDITION and every sample or stem you tap plays.
 - **Keeps things together.** Stems sit under the sample they came from. Fold them away with the arrow, and sort by name or length.
 - **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on, each with its own icon in the list.
-- **Always know where you are.** Percent done and time left, measured on your MPC as it works. Cancel whenever you like.
+- **Real-time progress indicators.**
 - **Yours to keep.** The stems are 24-bit WAVs, also kept in `Samples/steMPC` on the sample's drive. Your original is never changed.
-- **Private.** Your samples never leave the MPC.
 
 <p align="center"><img src="docs/screenshots/splitting.png" width="760" alt="A split at 36%, with 27 seconds left and a cancel button"></p>
 
