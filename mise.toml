@@ -106,5 +106,8 @@ python "$O/tools/release.py" --so dist/superior-stempc.so --skin "plugin/build/s
   --requires "MPC Live III, MPC OS 3.11, with Preferences > Enhancements > Unverified Controller Scripts on. Downloads a 350 MB model on first use." \
   -o dist
 python "$O/tools/catalog_check.py" "dist/Superior-SteMPC-${VERSION%%-*}-mpc-aarch64.zip" --catalog --expect-id superior-stempc --expect-repo "$STEMMER_REPO"
+# Install, upgrade and uninstall it in a scratch folder. The version is given because Open MPC's installer stops without a
+# word when --min-os is set and there is no MPC to ask.
+MPC_TEST_OSV=3.11.0.12 python "$O/tools/install_smoke.py" "dist/Superior-SteMPC-${VERSION%%-*}-mpc-aarch64.zip"
 ls -l dist/*.zip
 '''
