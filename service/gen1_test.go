@@ -20,25 +20,43 @@ func asGen1(t *testing.T) {
 func TestLineup(t *testing.T) {
 	was := gen1
 	gen1 = false
-	if len(lineup(models)) != len(models) {
-		t.Error("models are missing")
-	}
+	full := lineup(models)
 	gen1 = was
 	asGen1(t)
 	l := lineup(models)
-	if len(l) != len(eightBit) || l[0].ID != "sw6" || l[0].Eight != eightBit["sw6"] || models[0].Eight != 0 {
+	if len(l) != len(eightBit) || l[0].ID != "sw6-8bit" || l[0].Name != "BS-RoFormer SW 8-bit" || l[0].Eight != eightBit["sw6"] {
 		t.Fatal(l)
 	}
-	for _, m := range l { // never under the F16 file's name
-		if filepath.Base(m.path("models")) != m.ID+"-8bit.gguf" {
-			t.Error(m.path("models"))
-		}
-	}
-	s := service{dir: t.TempDir(), shelf: shelf{models: l, used: "sw6"}}
+	s := service{dir: t.TempDir(), shelf: shelf{models: l, used: l[0].ID}}
 	var o strings.Builder
 	s.putModels(func(k, v string) {}, &o)
 	if strings.Contains(o.String(), "View") {
 		t.Error("there is nothing more to view", o.String())
+	}
+	// other MPCs have every model, in full, whatever a Gen1 MPC left on the same card
+	if len(full) != len(models) {
+		t.Fatal("models are missing")
+	}
+	d := t.TempDir()
+	for _, e := range l {
+		if f, err := os.Create(e.path(d)); err != nil || f.Truncate(e.Eight) != nil || f.Close() != nil || !e.installed(d) {
+			t.Fatal(e.ID, err)
+		}
+	}
+	b := batch{dir: d, base: "My Beat", n: 1}
+	x := make([]float32, 10)
+	writeWav(b.file(l[0], "Drums"), x, x, false, 1)
+	b.add(l[0], "Drums", filepath.Base(b.file(l[0], "Drums")))
+	if _, _, ok := b.has(l[0], "Drums"); !ok {
+		t.Error("a Gen1 MPC doesn't find its own stem")
+	}
+	for i, m := range full {
+		if m.Eight != 0 || m.ID != models[i].ID || m.Name != models[i].Name || m.Size != models[i].Size || m.path(d) != models[i].path(d) || m.installed(d) {
+			t.Error("not the full model", m)
+		}
+		if _, _, ok := b.has(m, "Drums"); ok || b.file(m, "Drums") == b.file(l[0], "Drums") {
+			t.Error("a stem of the 8-bit model passes for one of", m.ID)
+		}
 	}
 }
 
@@ -62,7 +80,7 @@ func TestDownloadGen1(t *testing.T) {
 		}
 		return strings.Join(n, " ")
 	}
-	m := model{ID: "m", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Eight: 5}
+	m := model{ID: "m-8bit", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Eight: 5}
 	cli("echo half > \"$3\"; echo 'no good'; exit 1\n")
 	if err := m.download(context.Background(), dir, func(int64) {}); err == nil || !strings.Contains(err.Error(), "no good") || m.installed(dir) || left() != "m-8bit.gguf.part" {
 		t.Fatal(err, left())

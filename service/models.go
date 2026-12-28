@@ -48,9 +48,6 @@ func (m model) url() string {
 }
 
 func (m model) path(dir string) string {
-	if m.Eight > 0 {
-		return filepath.Join(dir, m.ID+"-8bit.gguf")
-	}
 	if m.Local != "" {
 		return filepath.Join(dir, m.Local)
 	}

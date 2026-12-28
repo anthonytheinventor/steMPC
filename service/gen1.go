@@ -18,13 +18,15 @@ var gen1 = runtime.GOARCH == "arm"
 // eightBit has the models that engine runs, and how large each is once its weights are 8-bit.
 var eightBit = map[string]int64{"sw6": 179451520}
 
-// lineup is the models this MPC can run.
+// lineup is the models this MPC can run. The 8-bit ones are models of their own, with their own file, name and record of stems: a card
+// or a folder of stems that moves to a Gen2 MPC must not pass them off as the full ones.
 func lineup(all []model) (l []model) {
 	if !gen1 {
 		return all
 	}
 	for _, m := range all {
 		if m.Eight = eightBit[m.ID]; m.Eight > 0 {
+			m.ID, m.Name, m.Local = m.ID+"-8bit", m.Name+" 8-bit", ""
 			l = append(l, m)
 		}
 	}
