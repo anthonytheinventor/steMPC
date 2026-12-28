@@ -70,7 +70,7 @@ and press **PLAY**.
 |---|---|
 | Restart MPC once | Check **Unverified Controller Scripts** (step 1 of Install), then restart the MPC |
 | N stems saved, not in the pool yet | The split worked. Press ADD TO POOL, after a restart if it asks for one |
-| Can't read a pool sample | Pick the same file under FILES |
+| No file found for a pool sample | Save the project, so its samples are on a drive, and press POOL again. Or pick the file under FILES |
 | Stop playback first | Stop the sequence and press SPLIT again |
 | Not enough free memory | Close other plugins or use a shorter sample |
 | Download failed | Check the network and press DOWNLOAD again; it carries on where it stopped |

@@ -1,8 +1,8 @@
 -- steMPC: adds finished stems to the project's sample pool. It has no controls of its own.
 -- MPC connects scripts to MIDI ports only while it starts, so this one has none (the .ini names no port): it looks at a
--- small file next to itself, where the service (stemmerd) leaves its jobs. Paths and names come as hex, because
--- mpc.filesystem.Read drops spaces and line breaks. The file always exists ("0;end" when idle): a missing one would
--- make MPC log an error at every look.
+-- small file next to itself, where the service (stemmerd) leaves its jobs. MPC gives unverified scripts no file functions
+-- (mpc.filesystem is empty, io is missing), so a job is a line of Lua for loadfile, `return "<id>;<job>;end"`, and
+-- answers are printed: they go to the system log, where the service reads them. Paths and names travel as hex.
 local dev = stempc
 local ROOTS = { "/nvme", "/storage", "/data/UserData", "/sdcard" }
 local FOLDER = "/MPC Documents/Devices/steMPC/"
@@ -40,16 +40,24 @@ local function poolNames()
 end
 
 local function answer(id, n, note)
-	local ok, err = pcall(mpc.filesystem.Write, dir .. "pool-answer", id .. ";" .. n .. ";" .. note .. ";end", "w")
-	if not ok then
-		log(err)
+	log("answer " .. id .. ";" .. n .. ";" .. note .. ";end")
+end
+
+local function readText()
+	for _, root in ipairs(dir and { dir } or ROOTS) do
+		local f = loadfile(root .. FOLDER .. "pool-job", "t", {}) -- nil when it isn't there
+		local ok, text = pcall(f or error)
+		if ok and type(text) == "string" then
+			dir = root
+			return text
+		end
 	end
 end
 
 -- "<id>;ping;end" (is the script there?), "<id>;list;end" (what is in the pool), "<id>;stop;end" or "<id>;add;<path>:<name>;...;end"
 local function readJob()
-	local ok, text = pcall(mpc.filesystem.Read, dir .. "pool-job")
-	if not ok or type(text) ~= "string" then
+	local text = readText()
+	if not text then
 		return nil
 	end
 	local parts = {}
@@ -83,52 +91,30 @@ local function hex(s)
 	end))
 end
 
--- What MPC tells about a sample isn't documented, so everything goes along; the service looks for the file's path in it.
-local FIELDS = { "path", "filePath", "filepath", "fileName", "filename", "location", "name", "length", "sampleRate" }
+-- MPC doesn't tell where a sample's file is; the service finds it by name and length.
 local function describe(name)
-	local out = { hex(name) }
 	local ok, data = pcall(mpc.samples.GetSampleMetadata, name)
-	if not ok or data == nil then
-		return out[1]
-	end
-	local function add(k, v)
-		local t = type(v)
-		if t == "string" and v ~= "" or t == "number" then
-			out[#out + 1] = hex(k) .. "=" .. hex(v)
-		end
-	end
-	local listed = pcall(function()
-		for k, v in pairs(data) do
-			add(k, v)
-		end
-	end)
-	if not listed or #out == 1 then
-		for _, k in ipairs(FIELDS) do
-			local got, v = pcall(function()
-				return data[k]
-			end)
-			if got then
-				add(k, v)
-			end
-		end
-	end
-	return table.concat(out, ",")
+	local n = ok and type(data) == "table" and tonumber(data._samples) or 0
+	return hex(name) .. "," .. string.format("%d", math.floor(n))
 end
 
 local LIST_STEP = 20 -- samples per tick
 local function listPool()
 	if not job.names then
-		job.names, job.out = {}, {}
+		job.names = {}
 		for name in pairs(poolNames()) do
 			job.names[#job.names + 1] = name
 		end
 	end
-	for _ = 1, LIST_STEP do
-		local name = job.names[#job.out + 1]
-		if not name then
-			return finish(#job.names, #job.out > 0 and table.concat(job.out, "|") or "-")
-		end
-		job.out[#job.out + 1] = describe(name)
+	local out = {}
+	while #out < LIST_STEP and job.names[job.at] do
+		out[#out + 1] = describe(job.names[job.at])
+		job.at = job.at + 1
+	end
+	if #out > 0 then -- in parts, since a log line has a limit
+		log("part " .. job.id .. ";" .. table.concat(out, "|"))
+	else
+		finish(#job.names, "list")
 	end
 end
 
@@ -148,15 +134,6 @@ end
 
 function dev.OnLoad()
 	job, waited = nil, 0
-	for _, root in ipairs(ROOTS) do
-		if not dir and pcall(mpc.filesystem.Read, root .. FOLDER .. "pool-job") then
-			dir = root .. FOLDER
-		end
-	end
-	if not dir then
-		log("no job file: start the steMPC plugin once, then restart MPC")
-		return
-	end
 	local old = readJob() -- left from before MPC started: not for this project
 	doneId = old and old.id
 	dev.timer.Start(IDLE_MS)

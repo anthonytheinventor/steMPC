@@ -53,7 +53,12 @@ type service struct {
 	last     string
 	jobs     int
 	asking   sync.Mutex // one job for the script at a time
-	link     int        // is the controller script there: 0 not known yet, 1 yes, -1 no
+	ear      sync.Mutex // for the next three: the job being asked, and what came back
+	job      string
+	answer   chan int
+	parts    []string
+	looking  bool // for the pool samples' files
+	link     int  // is the controller script there: 0 not known yet, 1 yes, -1 no
 }
 
 func (s *service) model() model     { return s.models[s.mi] }
@@ -163,7 +168,7 @@ func (s *service) fileAt(i int) string {
 	}
 	switch s.source {
 	case srcPool:
-		return s.pool[i].path()
+		return s.pool[i].path
 	case srcStems:
 		return s.stems[i].Path
 	}
@@ -202,23 +207,49 @@ func (s *service) setSource(n int) {
 }
 
 func (s *service) readPool() {
-	n, text, err := s.ask(context.Background(), "list", nil, 8*time.Second)
+	_, text, err := s.ask(context.Background(), "list", nil, 8*time.Second)
 	s.setLink(err == nil)
 	if err != nil {
 		return
 	}
 	l := parsePool(text)
 	sort.SliceStable(l, func(i, j int) bool { return natLess(strings.ToLower(l[i].name), strings.ToLower(l[j].name)) })
-	if len(l) > 0 { // what MPC tells about a sample, for the log
-		log.Printf("pool: %d samples, first: %v", n, l[0])
+	show := func(l []poolSample, looking bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.pool, s.looking = append([]poolSample(nil), l...), looking
+		if s.source == srcPool {
+			s.fill()
+		}
+		s.publish()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pool = l
-	if s.source == srcPool {
-		s.fill()
+	for i := range l { // known from the last time
+		for _, p := range s.pool {
+			if p.name == l[i].name && p.frames == l[i].frames && p.path != "" && l[i].is(p.path) {
+				l[i].path = p.path
+			}
+		}
 	}
-	s.publish()
+	places := []string{s.files.path}
+	for _, f := range s.stems {
+		if d := filepath.Dir(f.Path); d != places[len(places)-1] {
+			places = append(places, d, filepath.Dir(d))
+		}
+	}
+	all := s.files.drives
+	s.mu.Unlock()
+	show(l, true)
+	start := time.Now()
+	findFiles(l, places, all())
+	n := 0
+	for _, p := range l {
+		if p.path != "" {
+			n++
+		}
+	}
+	log.Printf("pool: %d samples, files found for %d in %.1f s", len(l), n, time.Since(start).Seconds())
+	show(l, false)
 }
 
 func (s *service) pick(row int) {
@@ -237,7 +268,10 @@ func (s *service) pick(row int) {
 		}
 		name = strings.TrimSuffix(name, filepath.Ext(name))
 	} else if p = s.fileAt(i); p == "" {
-		s.phase, s.status, s.detail = "error", "Can't read "+name, "MPC doesn't say where its file is. Pick it under FILES."
+		s.phase, s.status, s.detail = "error", "No file found for "+name, "Save the project, press POOL and try again. Or use FILES."
+		if s.looking {
+			s.status, s.detail = "Still looking for its file", "Try again in a few seconds"
+		}
 		return
 	}
 	w, err := wavHeader(p)

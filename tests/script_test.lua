@@ -30,7 +30,7 @@ mpc = {
 			if n == "Odd" then
 				error("no")
 			end
-			return { filepath = "/x/" .. n .. ".wav", channels = 2 }
+			return { _name = n, _samples = 661500, _channels = 2 }
 		end,
 		GetSampleNames = function()
 			local t = {}
@@ -40,18 +40,7 @@ mpc = {
 			return t
 		end,
 	},
-	filesystem = {
-		Read = function(p)
-			if not files[p] then
-				error("cannot open")
-			end
-			return (files[p]:gsub("%s", ""))
-		end,
-		Write = function(p, d)
-			files[p] = d
-			return true
-		end,
-	},
+	filesystem = {}, -- as in MPC 3.11: nothing in it for unverified scripts
 }
 mpc.sequencer.Stop = function()
 	stopped, mpc.sequencer.Playing.value = stopped + 1, false
@@ -59,7 +48,18 @@ end
 io_, os_ = io, os
 io, os = nil, nil -- MPC has neither
 print_ = print
-print = function() end
+local said = {}
+print = function(m)
+	said[#said + 1] = m
+end
+loadfile_ = loadfile
+loadfile = function(p, mode, env)
+	assert(mode == "t" and next(env) == nil, "a job must not be able to do anything")
+	if not files[p] then
+		return nil, "cannot open " .. p
+	end
+	return load(files[p], p, mode, env)
+end
 dofile("script/stempc.lua")
 local s, D = stempc, "/nvme/MPC Documents/Devices/steMPC/"
 local function hex(x)
@@ -67,12 +67,29 @@ local function hex(x)
 		return string.format("%02x", c:byte())
 	end))
 end
+local function job(text)
+	files[D .. "pool-job"] = 'return "' .. text .. '"\n'
+end
+local function answered()
+	local a
+	for _, m in ipairs(said) do
+		a = m:match("^stempc: answer (.*)$") or a
+	end
+	return a
+end
+local function parts(id)
+	local a = {}
+	for _, m in ipairs(said) do
+		a[#a + 1] = m:match("^stempc: part " .. id .. ";(.*)$")
+	end
+	return a
+end
 local function put(id, list)
 	local t = { id, "add" }
 	for _, f in ipairs(list) do
 		t[#t + 1] = hex(f[1]) .. ":" .. hex(f[2])
 	end
-	files[D .. "pool-job"] = table.concat(t, ";") .. ";end"
+	job(table.concat(t, ";") .. ";end")
 end
 local function eq(a, b, what)
 	if a ~= b then
@@ -90,15 +107,17 @@ local function run() -- until the job is answered and the script idles again
 end
 
 s.OnLoad()
-eq(timer, nil, "no job file: it stays quiet")
-files[D .. "pool-job"] = "0;end"
+eq(timer, 500, "no job file yet: it keeps looking")
+s.HandleTimer()
+eq(answered(), nil, "no job file yet")
+job("0;end")
 s.OnLoad()
 eq(timer, 500, "waiting for jobs")
 s.HandleTimer()
-eq(files[D .. "pool-answer"], nil, "idle")
+eq(answered(), nil, "idle")
 put("a", { { "/x/My Beat's Stems/é 1.wav", "My Beat Drums" }, { "/x/b.wav", "Kick" } })
 run()
-eq(files[D .. "pool-answer"], "a;2;ok;end", "answer")
+eq(answered(), "a;2;ok;end", "answer")
 eq(order[1], "/x/My Beat's Stems/é 1.wav|My Beat Drums", "path with spaces")
 eq(order[2], "/x/b.wav|Kick 2", "a name already in the pool")
 eq(#order, 2, "added once")
@@ -109,55 +128,54 @@ s.HandleTimer()
 eq(#order, 2, "nothing is added under a popup")
 popup = "No Popup"
 run()
-eq(files[D .. "pool-answer"], "b;1;ok;end", "after the popup")
+eq(answered(), "b;1;ok;end", "after the popup")
 put("c", { { "/x/d.wav", "D" } })
 popup = "Stuck"
 run()
-eq(files[D .. "pool-answer"], "c;0;popup;end", "stuck popup")
+eq(answered(), "c;0;popup;end", "stuck popup")
 popup, failAdd = "No Popup", true
 put("d", { { "/x/e.wav", "E" } })
 run()
-eq(files[D .. "pool-answer"], "d;0;ok;end", "a failed add is not counted")
-files[D .. "pool-job"] = "e;stop;end"
+eq(answered(), "d;0;ok;end", "a failed add is not counted")
+job("e;stop;end")
 s.HandleTimer()
 eq(stopped, 1, "stop")
-eq(files[D .. "pool-answer"], "e;1;stop;end", "stopped")
-files[D .. "pool-job"] = "f;stop;end"
+eq(answered(), "e;1;stop;end", "stopped")
+job("f;stop;end")
 s.HandleTimer()
 eq(stopped, 1, "already stopped")
 pool = { ["My Kick"] = true }
-files[D .. "pool-job"] = "l;list;end"
+job("l;list;end")
 run()
-local list = files[D .. "pool-answer"]
-assert(list:find("^l;1;" .. hex("My Kick") .. ","), list)
-assert(
-	list:find(hex("filepath") .. "=" .. hex("/x/My Kick.wav"), 1, true) and list:find(hex("channels") .. "=32", 1, true),
-	list
-)
+eq(answered(), "l;1;list;end", "a list")
+eq(table.concat(parts("l"), "/"), hex("My Kick") .. ",661500", "name and length")
 pool = { Odd = true }
-files[D .. "pool-job"] = "m;list;end"
+job("m;list;end")
 run()
-eq(files[D .. "pool-answer"], "m;1;" .. hex("Odd") .. ";end", "a sample MPC can't describe")
+eq(parts("m")[1], hex("Odd") .. ",0", "a sample MPC can't describe")
 pool = {}
-files[D .. "pool-job"] = "n;list;end"
+job("n;list;end")
 run()
-eq(files[D .. "pool-answer"], "n;0;-;end", "an empty pool")
+eq(answered(), "n;0;list;end", "an empty pool")
 for i = 1, 45 do
 	pool["S" .. i] = true
 end
-files[D .. "pool-job"] = "o;list;end"
+job("o;list;end")
 run()
-eq(files[D .. "pool-answer"]:match("^o;(%d+);"), "45", "more than one tick's worth")
-files[D .. "pool-job"] = "p;ping;end"
+eq(answered(), "o;45;list;end", "more than one tick's worth")
+eq(#parts("o"), 3, "in parts")
+local _, bars = table.concat(parts("o"), "|"):gsub("|", "")
+eq(bars, 44, "all of them")
+job("p;ping;end")
 s.HandleTimer()
-eq(files[D .. "pool-answer"], "p;1;ping;end", "ping")
-files[D .. "pool-job"] = "g;add;zz:11;end"
+eq(answered(), "p;1;ping;end", "ping")
+job("g;add;zz:11;end")
 s.HandleTimer()
 eq(timer, 500, "a damaged job")
 put("h", { { "/x/h.wav", "H" } })
 s.OnLoad()
 s.HandleTimer()
-eq(files[D .. "pool-answer"], "p;1;ping;end", "a job from before MPC started is ignored")
+eq(answered(), "p;1;ping;end", "a job from before MPC started is ignored")
 s.OnUnload()
 eq(timer, nil, "unloaded")
 print_("script test: all passed")

@@ -71,6 +71,7 @@ func main() {
 	if err := s.installScript(); err != nil {
 		log.Print("controller script: ", err)
 	}
+	go s.listen()
 	s.files.drives = drives
 	s.loadStems()
 	last, _ := os.ReadFile(filepath.Join(s.dir, "last-folder"))

@@ -20,9 +20,12 @@ can't take MPC down.
 plugin starts the new one, and removes the controller script when the plugin folder is gone (an uninstall).
 
 **Controller script.** Only MPC's Lua scripts can add a sample to the pool (`mpc.samples.AddSample`). MPC connects scripts to MIDI
-ports only while it starts, so ours names no port. Twice a second it reads `pool-job`, a small file next to itself, and writes
-`pool-answer`. The service asks it four things: *are you there*, *list the pool*, *stop playback*, and *add these files*. Paths travel as hex because MPC's
-file reader drops spaces.
+ports only while it starts, so ours names no port. Twice a second it looks at `pool-job`, a small file next to itself. MPC gives unverified
+scripts no file functions, so a job is a line of Lua for `loadfile`, and the script answers by printing, which ends up in the system log
+where the service reads it. The service asks it four things: *are you there*, *list the pool*, *stop playback*, and *add these files*.
+
+**Pool samples.** MPC tells a sample's name and length, not where its file is. The service looks for a WAV with that name and exactly
+that length: in the folder being browsed, beside the last stems, then on each drive for at most 15 seconds.
 
 **Progress.** The engine reports once per chunk. The time left comes from how long this run's chunks took on this MPC, so none is
 shown before the first chunk is done.

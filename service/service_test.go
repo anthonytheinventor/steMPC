@@ -174,8 +174,8 @@ func TestAsk(t *testing.T) {
 	go func() { // a script that takes both
 		for i := 0; i < 50; i++ {
 			b, _ := os.ReadFile(job)
-			if f := strings.Split(string(b), ";"); len(f) == 5 && f[1] == "add" && f[2] == "2f61206220632e776176:612062" {
-				os.WriteFile(filepath.Join(s.script, "pool-answer"), []byte(f[0]+";2;ok;end"), 0644)
+			if f := jobParts(b); len(f) == 5 && f[1] == "add" && f[2] == "2f61206220632e776176:612062" {
+				s.heard("stempc: answer " + f[0] + ";2;ok;end")
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -233,15 +233,20 @@ func (s *service) waitPhase(t *testing.T, want string) {
 	t.Fatalf("phase %s (%s, %s), want %s", s.phase, s.status, s.detail, want)
 }
 
+func jobParts(b []byte) []string {
+	v := strings.TrimSuffix(strings.TrimPrefix(string(b), "return \""), "\"\n")
+	return strings.Split(v, ";")
+}
+
 // scriptStandIn answers every job as MPC's script would.
-func scriptStandIn(ctx context.Context, dir string) {
+func scriptStandIn(ctx context.Context, s *service) {
 	last := ""
 	for ctx.Err() == nil {
-		b, _ := os.ReadFile(filepath.Join(dir, "pool-job"))
-		f := strings.Split(string(b), ";")
+		b, _ := os.ReadFile(filepath.Join(s.script, "pool-job"))
+		f := jobParts(b)
 		if len(f) >= 3 && f[0] != last && f[len(f)-1] == "end" {
 			last = f[0]
-			os.WriteFile(filepath.Join(dir, "pool-answer"), []byte(f[0]+";"+strconv.Itoa(max(1, len(f)-3))+";ok;end"), 0644)
+			s.heard("stempc: answer " + f[0] + ";" + strconv.Itoa(max(1, len(f)-3)) + ";ok;end")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -251,7 +256,7 @@ func TestWholeSplit(t *testing.T) {
 	s, music := newTestService(t)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go scriptStandIn(ctx, s.script)
+	go scriptStandIn(ctx, s)
 	s.command("row 1")
 	s.command("split 1")
 	s.command("start")
@@ -280,7 +285,7 @@ func TestCancel(t *testing.T) {
 	os.WriteFile(filepath.Join(s.dir, "slow"), nil, 0644)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go scriptStandIn(ctx, s.script)
+	go scriptStandIn(ctx, s)
 	s.command("start")
 	if s.status != "Pick a sample first" {
 		t.Fatal(s.status)
@@ -318,7 +323,7 @@ func TestLinkAndPending(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go scriptStandIn(ctx, s.script)
+	go scriptStandIn(ctx, s)
 	s.command("pool")
 	s.waitPhase(t, "done")
 	if s.status != "1 stems added to the pool" || s.source != srcStems || s.link != 1 {
@@ -334,11 +339,18 @@ func TestPoolList(t *testing.T) {
 	s, music := newTestService(t)
 	h := func(v string) string { return hex.EncodeToString([]byte(v)) }
 	file := filepath.Join(music, "My Beat.wav")
+	w, _ := wavHeader(file)
+	os.Mkdir(filepath.Join(music, "x"), 0755) // the right name, the wrong length
+	os.WriteFile(filepath.Join(music, "x", "Loop 10.wav"), []byte("no wav"), 0644)
+	s.files.open("")
 	go func() {
 		for i := 0; i < 200; i++ {
 			b, _ := os.ReadFile(filepath.Join(s.script, "pool-job"))
-			if f := strings.Split(string(b), ";"); len(f) == 3 && f[1] == "list" {
-				os.WriteFile(filepath.Join(s.script, "pool-answer"), []byte(f[0]+";2;"+h("Loop 10")+"|"+h("Loop 2")+","+h("filepath")+"="+h(file)+","+h("channels")+"="+h("2")+";end"), 0644)
+			if f := jobParts(b); len(f) == 3 && f[1] == "list" {
+				s.heard("stempc: part other;" + h("Not ours") + ",5")
+				s.heard("stempc: part " + f[0] + ";" + h("Loop 10") + ",4410")
+				s.heard("stempc: part " + f[0] + ";" + h("my beat") + "," + strconv.FormatInt(w.frames, 10))
+				s.heard("stempc: answer " + f[0] + ";2;list;end")
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -346,14 +358,14 @@ func TestPoolList(t *testing.T) {
 	}()
 	s.source = srcPool
 	s.readPool()
-	if len(s.pool) != 2 || s.pool[0].name != "Loop 2" || s.other.row(1) != "Loop 10" {
+	if len(s.pool) != 2 || s.pool[1].name != "my beat" || s.other.row(0) != "Loop 10" {
 		t.Fatal(s.pool, s.other.list)
 	}
-	s.command("row 1")
-	if s.sample != file || s.name != "Loop 2" || s.phase != "ready" {
+	s.command("row 2")
+	if s.sample != file || s.name != "my beat" || s.phase != "ready" {
 		t.Fatal(s.sample, s.name, s.phase, s.detail)
 	}
-	s.command("row 2") // MPC didn't say where it is
+	s.command("row 1") // no such file
 	if s.phase != "error" || s.sample != file {
 		t.Fatal(s.phase, s.sample)
 	}
