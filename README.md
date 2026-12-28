@@ -6,7 +6,7 @@
 
 - Six stems instead of four
 - Higher quality, faster, and more versatile than the stock separation
-- 15 seconds of audio in 31 seconds on a Live III. The built-in stems took about 52
+- Almost twice as fast as Stems PRO
 - More models for vocals, reverb and noise, right in the plugin
 - Stems land in your sample pool
 - Gen2 only, tested on the MPC Live III with MPC OS 3.11
