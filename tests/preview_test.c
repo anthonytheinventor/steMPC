@@ -56,15 +56,15 @@ static void move(void *p, float rows, int steps) {
 /* the command the plugin sent last, or "" */
 static char sent_last[512];
 static const char *sent(int sock) {
-    char *b = sent_last;
+    char b[sizeof sent_last];
     ssize_t n;
-    b[0] = 0;
+    sent_last[0] = 0;
     usleep(500000);
-    while ((n = recv(sock, b, sizeof sent_last - 1, MSG_DONTWAIT)) > 0) {
+    while ((n = recv(sock, b, sizeof b - 1, MSG_DONTWAIT)) > 0) {
         b[n] = 0;
-        if (!strncmp(b, "hello", 5)) b[0] = 0;
+        if (strncmp(b, "hello", 5)) strcpy(sent_last, b); /* hello comes every 3 s, whatever else is sent */
     }
-    return b;
+    return sent_last;
 }
 
 static void lists(void *p) {
