@@ -69,7 +69,7 @@ there as PyTorch files, which it can't read.
 
 | The screen says | Do this |
 |---|---|
-| Restart MPC once | Check **Unverified Controller Scripts** (step 1 of [Installing it](../README.md#installing-it)), then restart the MPC |
+| Restart MPC once | Check **Unverified Controller Scripts** (step 1 of [Install](../README.md#install)), then restart the MPC |
 | N stems saved, not in the pool yet | The split worked. Press ADD TO POOL, after a restart if it asks for one |
 | No file found for a sample | Save the project in MPC, then pick it again. steMPC finds a sample by its name, and doesn't search the big `Expansions` libraries |
 | Stop playback first | Stop the sequence and press TRY AGAIN |
