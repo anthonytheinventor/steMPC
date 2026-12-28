@@ -106,6 +106,7 @@ S=$(mktemp -d tmp/stage.XXXXXX) # a fresh folder, so nothing from an earlier bui
 mkdir "$S/script" "$S/licenses"
 cp script/stempc.lua script/stempc.ini "$S/script/"
 cp LICENSE "$S/licenses/stempc.txt"
+cp plugin/icons.LICENSE "$S/licenses/lucide-icons.txt"
 cp build/engine/LICENSE "$S/licenses/BSRoformer.cpp.txt"
 cp build/ggml/LICENSE "$S/licenses/ggml.txt"
 cp build/stemmerd build/bs_roformer-cli plugin/build/aarch64/stempc.so "$S/"

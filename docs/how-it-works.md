@@ -41,8 +41,10 @@ and SHA-256. Its stem names come from the author's config. Nothing is asked of H
 come as `BF16`, which the fast kernels don't take; the service turns those into `F16` after the download, in place, since both use two bytes.
 On a test mix the converted model's output was 58 dB from the original's.
 
-**Splits.** A model always makes all its stems. Splits with fewer parts add stems together, so they take the same time. For a model that
-only gives one, such as the vocals, what is left of the sample is the other.
+**Splits.** A model always makes all its stems, so a split takes the same time however many are switched on. The ones that are off
+are not saved. For a model that only gives one, such as the vocals, what is left of the sample is the other. The list marks a
+sample as a stem when `Samples/steMPC` has a stem with its name and length. A stem's name gets a number only when the pool
+already has a sample of that name.
 When the stems would clip, all of them are turned down by the same amount, so they still add up to the original.
 
 ## Measured on an MPC Live III, MPC OS 3.11

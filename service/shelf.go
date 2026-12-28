@@ -68,7 +68,7 @@ func (s *service) useModel(m model) {
 		return
 	}
 	if m.ID != s.used {
-		s.used, s.split = m.ID, 0
+		s.used = m.ID
 	}
 	writeAtomic(filepath.Join(s.modelDir(), "in-use"), s.used)
 	if s.phase == "model" {
@@ -107,7 +107,6 @@ func (s *service) pickInstalled() {
 				break
 			}
 		}
-		s.split = 0
 	}
 	if s.phase != "work" {
 		s.settle()
@@ -115,6 +114,7 @@ func (s *service) pickInstalled() {
 }
 
 func (s *service) loadModels() {
+	s.loadSettings()
 	b, _ := os.ReadFile(filepath.Join(s.modelDir(), "in-use"))
 	s.used = string(b)
 	s.used = s.model().ID // nothing chosen yet, or something that is no longer listed: the default
@@ -241,16 +241,20 @@ func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 	}
 
 	put("umodel", s.model().Name)
-	sp := s.model().splits()
-	for i := 0; i < maxSplits; i++ {
+	names, off := s.model().shown(), s.off()
+	if len(s.model().wanted(off)) == len(names) {
+		off = nil
+	}
+	for i := 0; i < maxStems; i++ {
 		name, on := "", "0"
-		if i < len(sp) {
-			name = sp[i].name
-			if i == s.split {
+		if i < len(names) {
+			name = names[i]
+			if !off[name] {
 				on = "1"
 			}
 		}
 		put(fmt.Sprintf("opt%d", i+1), name)
 		put(fmt.Sprintf("opt%d_on", i+1), on)
+		put(fmt.Sprintf("opt%d_icon", i+1), fmt.Sprint(iconOf(name)))
 	}
 }

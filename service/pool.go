@@ -5,10 +5,10 @@ package main
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +20,7 @@ type poolSample struct {
 	name   string
 	frames int64
 	path   string
+	stem   string // what it is, if steMPC made it
 }
 
 // parsePool reads the script's list: "<name in hex>,<frames>|...".
@@ -52,6 +53,7 @@ func (s *service) readPool() {
 	}
 	l := parsePool(text)
 	sort.SliceStable(l, func(i, j int) bool { return natLess(strings.ToLower(l[i].name), strings.ToLower(l[j].name)) })
+	markStems(l, s.drives())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.publish()
@@ -62,7 +64,9 @@ func (s *service) readPool() {
 	picked := false
 	for i, p := range l {
 		if k := known[p.name]; k.frames == p.frames {
-			l[i].path = k.path
+			if k.path != "" {
+				l[i].path = k.path
+			}
 			picked = picked || p.name == s.name
 		}
 	}
@@ -127,6 +131,44 @@ func (s *service) locate(p poolSample, found func(path string)) {
 	}()
 }
 
+// markStems finds out which samples are stems from here: a split's folder has the sample's name, and its files that name
+// and the stem's. The newest file of a name and length counts.
+func markStems(l []poolSample, drives []string) {
+	type file struct {
+		path, stem string
+		at         time.Time
+	}
+	stems := map[string][]file{}
+	for _, d := range drives {
+		files, _ := filepath.Glob(filepath.Join(d, "Samples", "steMPC", "*", "*.wav"))
+		for _, p := range files {
+			st, err := os.Stat(p)
+			name, base := strings.TrimSuffix(filepath.Base(p), ".wav"), filepath.Base(filepath.Dir(p))
+			if err != nil {
+				continue
+			}
+			if !strings.HasPrefix(name, base+" ") {
+				base = numbered.ReplaceAllString(base, "")
+			}
+			stem, ok := strings.CutPrefix(name, base+" ")
+			if ok {
+				stems[name] = append(stems[name], file{p, numbered.ReplaceAllString(stem, ""), st.ModTime()})
+			}
+		}
+	}
+	for i := range l {
+		var best file
+		for _, f := range stems[l[i].name] {
+			if f.at.After(best.at) && l[i].is(f.path) {
+				best = f
+			}
+		}
+		l[i].path, l[i].stem = best.path, best.stem
+	}
+}
+
+var numbered = regexp.MustCompile(` \d+$`)
+
 // play previews a sample of the list for the plugin that asked (there may be more than one). It doesn't pick it.
 func (s *service) play(i int, to string) {
 	if i < 0 || i >= len(s.pool) {
@@ -135,13 +177,12 @@ func (s *service) play(i int, to string) {
 	p := s.pool[i]
 	s.previews++
 	id := s.previews
-	s.preview, s.playName, s.playWait = 0, p.name, true
+	s.preview = 0
 	s.locate(p, func(path string) {
 		if id != s.previews {
 			return
 		}
 		if path == "" {
-			s.playWait = false
 			s.fail("No file found for "+p.name, "Save the project in MPC, then play it again")
 			return
 		}
@@ -259,10 +300,7 @@ func (s *service) poolTitle() string {
 	case len(s.pool) == 0:
 		return "No samples yet. Add one to the project."
 	}
-	if len(s.pool) == 1 {
-		return "1 sample"
-	}
-	return fmt.Sprintf("%d samples", len(s.pool))
+	return count(len(s.pool), "sample")
 }
 
 // natLess sorts "take 2" before "take 10".

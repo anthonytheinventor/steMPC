@@ -10,9 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 ### Added
 
 - An insert effect with two tabs: SPLIT (pick, preview, split, cancel) and MODELS.
-- Works on the project's sample pool: pick a sample, get its stems back there. Preview any of them.
+- Works on the project's sample pool: pick a sample, get its stems back there. AUDITION plays them as you pick.
 - Percent done and time left, measured during the split.
-- Splits: 6 stems, 4 stems, vocal and music, or just the drums, bass or vocals.
+- Each stem can be switched on or off. The list shows which samples are stems.
 - 62 models in one list. Each with its size, stems, license and web page. Switch, remove, and see
   the disk space they take.
 - Finished stems are added to the project's sample pool, and saved in `Samples/steMPC`.

@@ -1,4 +1,7 @@
-# Draws the screen's pictures: rows, the divider, progress bars and scroll bars. Needs Pillow.
+# Draws the screen's pictures: rows, the divider, progress bars and scroll bars. Needs Pillow and resvg-py.
+import io
+
+import resvg_py
 from PIL import Image, ImageDraw
 
 
@@ -10,29 +13,39 @@ def box(w, h, fill, r=6):
     return f'<rect width="{w}" height="{h}" rx="{r}" fill="{fill}"/>'
 
 
-for name, w, h in (("row1", 792, 66), ("row2", 1206, 64), ("opt", 388, 60)):
+for name, w, h in (("row1", 792, 66), ("row2", 1206, 64)):
     svg(name + ".svg", w, h, f'<rect y="{h - 1}" width="{w}" height="1" fill="#4a4b53"/>')
     svg(name + "_on.svg", w, h, box(w, h, "#464a5e") + f'<rect y="8" width="6" height="{h - 16}" rx="3" fill="#c7cce0"/>')
 for name, w in (("line2", 1232),):
     svg(name + ".svg", w, 2, f'<rect width="{w}" height="2" fill="#35363d"/>')
+svg("opt.svg", 190, 116, '<rect x="1" y="1" width="188" height="114" rx="8" fill="none" stroke="#3c3d45" stroke-width="2"/>')
+svg("opt_on.svg", 190, 116, box(190, 116, "#464a5e", 8))
+SPEAKER = '<g transform="translate(24 17)" fill="none" stroke="#f2f2f4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z" fill="#f2f2f4"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></g>'
+svg("aud.svg", 210, 58, box(210, 58, "#2a2b31", 6) + SPEAKER)
+svg("aud_on.svg", 210, 58, box(210, 58, "#5b6180", 6) + SPEAKER)
+svg("card.svg", 388, 182, box(388, 182, "#2a2b31", 8))
 svg("selected.svg", 376, 104, box(376, 104, "#c7cce0", 8))
-S, Z = 66, 4  # the play button: nothing, play, wait, stop. Drawn large, then made smaller, for smooth edges
-im = Image.new("RGBA", (S * Z, S * Z * 4), (0, 0, 0, 0))
-d = ImageDraw.Draw(im)
-for i in (1, 2, 3):
-    def at(*p, i=i):
-        return [v * Z + (i * S * Z if k % 2 else 0) for k, v in enumerate(p)]
-    d.ellipse(at(9, 9, 57, 57), fill="#4a4c58")
-    if i == 1:
-        d.polygon(at(27, 22, 46, 33, 27, 44), fill="#f2f2f4")
-    elif i == 2:
-        for x in (22, 33, 44):
-            d.ellipse(at(x - 3, 30, x + 3, 36), fill="#c7cce0")
-    else:
-        d.rounded_rectangle(at(24, 24, 42, 42), 2 * Z, fill="#f2f2f4")
-im.resize((S, S * 4), Image.LANCZOS).save("play.png")
+
+# The stems' pictures: Lucide's (ISC licence, icons.LICENSE), and a bass clef and two notes in their manner.
+ICONS = {
+    "drums": '<path d="m2 2 8 8"/><path d="m22 2-8 8"/><ellipse cx="12" cy="9" rx="10" ry="5"/><path d="M7 13.4v7.9"/><path d="M12 14v8"/><path d="M17 13.4v7.9"/><path d="M2 9v8a10 5 0 0 0 20 0V9"/>',
+    "bass": '<circle cx="7.5" cy="9" r="1.6" fill="COLOR"/><path d="M6 8.5C6 5 8.3 3 11.3 3c3.4 0 5.4 2.4 5.4 6 0 6-5 9.6-11.7 12"/><circle cx="20.5" cy="6.5" r=".6" fill="COLOR"/><circle cx="20.5" cy="11.5" r=".6" fill="COLOR"/>',
+    "vocals": '<path d="m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12"/><path d="M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2s-2.775-3.369-1.5-4.5"/><circle cx="16" cy="7" r="5"/>',
+    "guitar": '<path d="m11.9 12.1 4.514-4.514"/><path d="M20.1 2.3a1 1 0 0 0-1.4 0l-1.114 1.114A2 2 0 0 0 17 4.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 17.828 7h1.344a2 2 0 0 0 1.414-.586L21.7 5.3a1 1 0 0 0 0-1.4z"/><path d="m6 16 2 2"/><path d="M8.23 9.85A3 3 0 0 1 11 8a5 5 0 0 1 5 5 3 3 0 0 1-1.85 2.77l-.92.38A2 2 0 0 0 12 18a4 4 0 0 1-4 4 6 6 0 0 1-6-6 4 4 0 0 1 4-4 2 2 0 0 0 1.85-1.23z"/>',
+    "piano": '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M8.8 13v7"/><path d="M15.2 13v7"/><path d="M7.4 4v9h2.8V4" fill="COLOR"/><path d="M13.8 4v9h2.8V4" fill="COLOR"/>',
+    "music": '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    "other": '<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>',
+}
+for name, size, colors in (("icons.png", 48, ("#6d707c", "#f2f2f4")), ("tags.png", 36, ("#c7cce0", "#c7cce0"))):
+    im = Image.new("RGBA", (size, size * (2 * len(ICONS) + 1)), (0, 0, 0, 0))
+    for k, body in enumerate(ICONS.values()):
+        for on, color in enumerate(colors):
+            art = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="-1 -1 26 26" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{body.replace("COLOR", color)}</svg>'
+            png = resvg_py.svg_to_bytes(svg_string=art)
+            im.paste(Image.open(io.BytesIO(bytes(png))), (0, size * (2 * k + 1 + on)))
+    im.save(name)
 N = 61
-for name, W in (("strip.png", 388), ("strip2.png", 376)):
+for name, W in (("strip.png", 348), ("strip2.png", 376)):
     H = 14
     im = Image.new("RGBA", (W, H * N), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)

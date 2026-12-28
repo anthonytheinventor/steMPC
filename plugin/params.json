@@ -6,6 +6,7 @@
    "name": "Phase",
    "options": [
     "model",
+    "empty",
     "ready",
     "work",
     "done",
@@ -252,13 +253,6 @@
   {
    "key": "row_7",
    "name": "Sample 7",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_8",
-   "name": "Sample 8",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -551,166 +545,6 @@
    "automatable": false
   },
   {
-   "key": "pstat_1",
-   "name": "Play state 1",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_2",
-   "name": "Play state 2",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_3",
-   "name": "Play state 3",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_4",
-   "name": "Play state 4",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_5",
-   "name": "Play state 5",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_6",
-   "name": "Play state 6",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_7",
-   "name": "Play state 7",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "pstat_8",
-   "name": "Play state 8",
-   "options": [
-    "none",
-    "play",
-    "wait",
-    "stop"
-   ],
-   "default": "none",
-   "automatable": false
-  },
-  {
-   "key": "playtap_1",
-   "name": "Play sample 1",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_2",
-   "name": "Play sample 2",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_3",
-   "name": "Play sample 3",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_4",
-   "name": "Play sample 4",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_5",
-   "name": "Play sample 5",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_6",
-   "name": "Play sample 6",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_7",
-   "name": "Play sample 7",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "playtap_8",
-   "name": "Play sample 8",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
    "key": "ptap_1",
    "name": "Touch sample 1",
    "min": 0.0,
@@ -761,14 +595,6 @@
   {
    "key": "ptap_7",
    "name": "Touch sample 7",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "ptap_8",
-   "name": "Touch sample 8",
    "min": 0.0,
    "max": 1.0,
    "default": 0.5,
@@ -891,6 +717,181 @@
    "name": "Back",
    "type": "trigger",
    "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_1",
+   "name": "Mark picture 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_2",
+   "name": "Mark picture 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_3",
+   "name": "Mark picture 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_4",
+   "name": "Mark picture 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_5",
+   "name": "Mark picture 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_6",
+   "name": "Mark picture 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "tagicon_7",
+   "name": "Mark picture 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "oicon_1",
+   "name": "Stem picture 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "oicon_2",
+   "name": "Stem picture 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "oicon_3",
+   "name": "Stem picture 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "oicon_4",
+   "name": "Stem picture 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "oicon_5",
+   "name": "Stem picture 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "oicon_6",
+   "name": "Stem picture 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "aud_1",
+   "name": "Audition",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "opttap_1",
+   "name": "Switch 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "opttap_2",
+   "name": "Switch 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "opttap_3",
+   "name": "Switch 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "opttap_4",
+   "name": "Switch 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "opttap_5",
+   "name": "Switch 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "opttap_6",
+   "name": "Switch 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "opttap_7",
+   "name": "Switch 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "odrag",
+   "name": "Drag on a switch",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
    "automatable": false
   }
  ]

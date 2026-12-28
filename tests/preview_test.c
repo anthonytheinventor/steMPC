@@ -18,15 +18,15 @@ static int16_t in[2 * N], out[2 * N];
 
 static void state(int preview, const char *to) {
     FILE *f = fopen("/run/stempc/state.new", "w");
-    fprintf(f, "phase=ready\nstatus=Ready\npreview=%d\nplayto=%s\nplayname=S0\npool=0\tS0\n", preview, to);
+    fprintf(f, "phase=ready\nstatus=Ready\npreview=%d\nplayto=%s\npool=1\tS0\t0\n", preview, to);
     fclose(f);
     rename("/run/stempc/state.new", "/run/stempc/state");
 }
 
 static int playing(void *p) {
     char b[8] = "";
-    E->get_param(p, "pstat_1", b, sizeof b); /* the row's button: 1 play, 2 wait, 3 stop */
-    return atoi(b) == 3;
+    E->get_param(p, "playing", b, sizeof b);
+    return atoi(b);
 }
 
 static int wait_playing(void *p, int want) {
@@ -72,9 +72,9 @@ static void lists(void *p) {
     int sock = socket(AF_UNIX, SOCK_DGRAM, 0);
     CHECK(!bind(sock, (void *)&a, sizeof a));
     FILE *f = fopen("/run/stempc/state.new", "w");
-    fprintf(f, "phase=ready\nmview=list\n");
+    fprintf(f, "phase=ready\nmview=list\nopt2=Bass\nopt2_on=1\nopt2_icon=2\n");
     for (int i = 0; i < 40; i++) fprintf(f, "model=%d\topen m%d\tM%d\t%d MB\t2\tMIT\t\n", i == 1, i, i, i * 10);
-    for (int i = 0; i < 3; i++) fprintf(f, "pool=0\tS%d\n", i);
+    for (int i = 0; i < 3; i++) fprintf(f, "pool=0\tS%d\t%d\n", i, i);
     fclose(f);
     rename("/run/stempc/state.new", "/run/stempc/state");
     for (int i = 0; i < 300 && strcmp(get(p, "mrow_1"), "M0"); i++) usleep(10000);
@@ -87,11 +87,16 @@ static void lists(void *p) {
     move(p, 0.1f, 2); /* a finger is never quite still */
     CHECK(!strcmp(sent(sock), "open m2") && first(p) == 0);
     E->set_param(p, "ptap_2", "1");
-    CHECK(!strcmp(sent(sock), "row 2"));
-    E->set_param(p, "playtap_3", "1");
-    CHECK(!strncmp(sent(sock), "play ", 5) && strstr(sent_last, " 3"));
-    CHECK(atoi(get(p, "pstat_3")) == 1 && atoi(get(p, "pstat_4")) == 0);
-    E->set_param(p, "ptap_8", "1"); /* an empty row */
+    CHECK(!strncmp(sent(sock), "row 2 ", 6));
+    CHECK(atof(get(p, "tagicon_1")) == 0 && atof(get(p, "tagicon_3")) > atof(get(p, "tagicon_2")));
+    CHECK(!strcmp(get(p, "opt_2"), "Bass") && !strcmp(get(p, "opt_2_on"), "1") && atof(get(p, "oicon_2")) > 0 && atof(get(p, "oicon_1")) == 0);
+    E->set_param(p, "opttap_2", "1");
+    E->set_param(p, "opttap_2", "1"); /* one touch may come twice */
+    usleep(10000);
+    CHECK(!strcmp(sent(sock), "opt 2"));
+    E->set_param(p, "opttap_7", "1");
+    CHECK(!strncmp(sent(sock), "audition ", 9));
+    E->set_param(p, "ptap_7", "1"); /* an empty row */
     CHECK(!*sent(sock));
 
     E->set_param(p, "mtap_7", "1");
@@ -141,7 +146,7 @@ int main(void) {
     CHECK(wait_playing(p, 1));
     E->process(p, in, out, N);
     CHECK(out[0] == 1000);
-    E->set_param(p, "playtap_1", "1");
+    E->set_param(p, "ptap_1", "1"); /* on the picked one that plays: stop */
     usleep(400000);
     int last = 1000;
     for (blocks = 0; playing(p) && blocks < 100; blocks++) {

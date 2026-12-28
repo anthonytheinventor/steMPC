@@ -80,9 +80,8 @@ func TestCatalogue(t *testing.T) {
 		if m.Top {
 			top++
 		}
-		sp := m.splits()
-		if len(sp) < 3 || len(sp) > maxSplits || len(m.names()) < 2 {
-			t.Error(m.ID, sp)
+		if n := len(m.shown()); n < 2 || n > maxStems {
+			t.Error(m.ID, n)
 		}
 		if strings.ContainsAny(m.url(), " |") {
 			t.Error(m.url())
@@ -107,7 +106,14 @@ func waitFor(t *testing.T, s *service, what string, ok func() bool) {
 	t.Fatal("waited for ", what, ": ", s.last)
 }
 
-func (s *service) says(line string) bool { return strings.Contains("\n"+s.last, "\n"+line+"\n") }
+// said is for when s.mu is held, says for when it isn't.
+func (s *service) said(line string) bool { return strings.Contains("\n"+s.last, "\n"+line+"\n") }
+
+func (s *service) says(line string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.said(line)
+}
 
 // A second model: downloaded and converted, used for a split with what is left over, removed.
 func TestSecondModel(t *testing.T) {
@@ -126,8 +132,8 @@ func TestSecondModel(t *testing.T) {
 		t.Fatal(s.last)
 	}
 	s.command("download")
-	waitFor(t, s, "the download", func() bool { return s.says("act=used") && s.cancel == nil })
-	if !s.says("opt1=Vocals, music") || !s.says("opt4=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\n") {
+	waitFor(t, s, "the download", func() bool { return s.said("act=used") && s.cancel == nil })
+	if !s.says("opt1=Vocals") || !s.says("opt2=Music") || !s.says("opt3=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\n") {
 		t.Fatal(s.last)
 	}
 	// as after a restart
@@ -147,7 +153,7 @@ func TestSecondModel(t *testing.T) {
 	s.mu.Lock()
 	status, detail := s.status, s.detail
 	s.mu.Unlock()
-	if status != "1 stems added to the pool" || detail != "Nothing heard in: Music" {
+	if status != "1 stem added to the pool" || detail != "Nothing heard in: Music" {
 		t.Fatal(status, detail) // the engine took all of it, so nothing is left over
 	}
 	s.command("delete") // not asked for yet
@@ -161,7 +167,7 @@ func TestSecondModel(t *testing.T) {
 	s.command("keep")
 	s.command("remove")
 	s.command("delete")
-	if !s.says("act=none") || s.model().ID != "sw6" || !s.says("opt2=Drums, bass, vocals, other") {
+	if !s.says("act=none") || s.model().ID != "sw6" || !s.says("opt6=Other") {
 		t.Fatal(s.last)
 	}
 	if l, _ := filepath.Glob(filepath.Join(s.modelDir(), "*.gguf*")); len(l) != 1 {

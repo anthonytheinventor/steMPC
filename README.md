@@ -25,7 +25,7 @@ bass, vocals with less of the band left behind. And you wait about as long for i
 
 ## What you get
 
-- **Six ways to split.** 6 stems, 4 stems, vocals + music, or just the drums, the bass or the vocals.
+- **Take only what you need.** Switch each stem on or off: drums, bass, vocals, guitar, piano, other.
 - **Pick your model.** 62 to choose from: all-round stems, vocals, instrumentals, lead and backing vocals, de-reverb, denoise. Start
   with one of the first four, browse them all.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
@@ -56,8 +56,8 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 ## Use
 
 1. Load a sample into your project, the way you always do. It shows up in steMPC's list.
-2. Pick it, choose a split, press **SPLIT**.
-3. The stems appear in the pool, and in the list. Press the play button beside one to hear it, or go straight to your pads.
+2. Pick it, switch on the stems you want, press **SPLIT**.
+3. The stems appear in the pool, and in the list. With **AUDITION** on, tap one to hear it. Or go straight to your pads.
 
 ## Models
 
@@ -84,7 +84,7 @@ download it, **SELECT** to split with it, and **REMOVE** to get the room back.
 - Longer samples take longer: one minute of audio took about 4 minutes on a Live III. Every split takes the same time, however
   many stems you ask for. The models we timed took about the same.
 - WAV files up to 6 minutes, at any sample rate. Stems are 44.1 kHz. Silent stems are left out.
-- The play button plays the first minute of a sample, through the track steMPC is on.
+- AUDITION plays the first minute of a sample, through the track steMPC is on.
 
 ## If something goes wrong
 
@@ -125,6 +125,7 @@ Building, testing and how it works inside: [CONTRIBUTING.md](CONTRIBUTING.md) an
 steMPC's own code is [MIT](LICENSE). It builds on:
 
 - [BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp) (MIT), the separation engine
+- [Lucide](https://lucide.dev) (ISC), most of the stem icons
 - [ggml](https://github.com/ggml-org/ggml) (MIT), its maths library
 - [BS-RoFormer](https://github.com/lucidrains/BS-RoFormer) (MIT), the model architecture's open implementation
 - [Open MPC](https://github.com/open-mpc/mpc-vst-plugins), the plugin wrapper, screen builder and installer

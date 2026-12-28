@@ -76,20 +76,40 @@ func TestResample(t *testing.T) {
 	}
 }
 
-func TestMix(t *testing.T) {
-	names := models[0].Stems
-	in := make([]stem, 6)
-	for i := range in {
-		in[i] = stem{[]float32{float32(int(1) << i)}, []float32{0}}
-	}
-	want := map[string][]float32{list(names...): {1, 2, 4, 8, 16, 32}, "Drums, bass, vocals, other": {2, 1, 8, 4 + 16 + 32}, "Vocals, music": {8, 55}, "Drums": {2}, "Bass": {1}, "Vocals": {8}}
-	for _, sp := range models[0].splits() {
-		out := mix(sp, names, in)
-		for i, w := range want[sp.name] {
-			if len(out) != len(want[sp.name]) || out[i].l[0] != w {
-				t.Errorf("%s part %d: %v, want %v", sp.name, i, out[i].l, w)
-			}
+func TestStemChoice(t *testing.T) {
+	m := models[0]
+	is := func(want string, off ...string) {
+		t.Helper()
+		s := service{settings: settings{Off: off}}
+		if got := strings.Join(m.wanted(s.off()), " "); got != want {
+			t.Error(off, got)
 		}
+	}
+	is("Drums Bass Vocals Guitar Piano Other")
+	is("Drums Vocals Other", "Bass", "Piano", "Guitar")
+	is("Drums Bass Vocals Guitar Piano Other", "Drums", "Bass", "Vocals", "Guitar", "Piano", "Other")
+}
+
+func TestStemNames(t *testing.T) {
+	taken := map[string]bool{"A Bass": true, "A Bass 2": true}
+	if stemName("A Bass", taken) != "A Bass 3" || stemName("A Drums", taken) != "A Drums" {
+		t.Error(stemName("A Bass", taken))
+	}
+	d := t.TempDir()
+	for _, want := range []string{"A", "A 2", "A 3"} {
+		if f, err := newFolder(d, "A"); err != nil || filepath.Base(f) != want {
+			t.Error(f, err)
+		}
+	}
+}
+
+func TestReports(t *testing.T) {
+	var l tail
+	for _, w := range []string{"Loading 5 %\n", "[==>  ] 45 %", "\r", "[====>] 91 %\r[=====] 100 %\r", "      \rDone"} {
+		l.Write([]byte(w))
+	}
+	if l.count() != 3 {
+		t.Error(l.count())
 	}
 }
 
@@ -219,7 +239,7 @@ func newTestService(t *testing.T) (*service, string) {
 	}
 	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), shelf: shelf{models: []model{m}, used: m.ID, look: m.ID}, link: 1, seen: time.Now()}
 	s.drives = func() []string { return []string{music} }
-	s.pool = []poolSample{{"My Beat", 48000, filepath.Join(music, "My Beat.wav")}}
+	s.pool = []poolSample{{name: "My Beat", frames: 48000, path: filepath.Join(music, "My Beat.wav")}}
 	t.Cleanup(func() { // before the folder goes: nothing left running may write to it
 		s.mu.Lock()
 		time.Sleep(20 * time.Millisecond)
@@ -259,7 +279,7 @@ func scriptStandIn(ctx context.Context, s *service) {
 			if f[1] == "add" {
 				for _, x := range f[2 : len(f)-1] {
 					_, name, _ := strings.Cut(x, ":")
-					pool = append(pool, name+",44100")
+					pool = append(pool, name+",48000")
 				}
 			} else if f[1] == "list" {
 				s.heard("stempc: part " + f[0] + ";" + strings.Join(pool, "|"))
@@ -276,7 +296,8 @@ func TestWholeSplit(t *testing.T) {
 	defer stop()
 	go scriptStandIn(ctx, s)
 	s.command("row 1")
-	s.command("opt 2")
+	s.command("opt 4")
+	s.command("opt 5")
 	s.command("start")
 	s.waitPhase(t, "done")
 	if s.status != "4 stems added to the pool" || s.link != 1 {
@@ -296,6 +317,11 @@ func TestWholeSplit(t *testing.T) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	for _, p := range s.pool {
+		if (p.stem == "") != (p.name == "My Beat") {
+			t.Error("wrongly marked", p)
+		}
 	}
 	if len(s.pool) != 5 || s.name != "My Beat" {
 		t.Fatal(s.pool, s.name)
@@ -357,7 +383,7 @@ func TestLinkAndPending(t *testing.T) {
 	go scriptStandIn(ctx, s)
 	s.command("pool")
 	s.waitPhase(t, "done")
-	if s.status != "1 stems added to the pool" || s.link != 1 {
+	if s.status != "1 stem added to the pool" || s.link != 1 {
 		t.Fatal(s.status, s.link)
 	}
 	s.loadStems()
@@ -434,29 +460,35 @@ func TestPoolList(t *testing.T) {
 	}
 }
 
-func TestPreview(t *testing.T) {
+func TestAudition(t *testing.T) {
 	s, _ := newTestService(t)
-	s.command("play me 9")
-	if s.playWait {
-		t.Fatal("no such row")
+	plays := func(want int) {
+		t.Helper()
+		waitFor(t, s, "the preview", func() bool { return s.preview == want })
 	}
-	s.command("play me 1")
-	for i := 0; i < 200; i++ {
-		s.mu.Lock()
-		waits := s.playWait
-		s.mu.Unlock()
-		if !waits {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	s.command("row 1 me")
+	if s.previews != 0 || s.sample == "" {
+		t.Fatal("audition is off")
 	}
+	s.command("audition me") // plays what is picked
+	plays(1)
 	st, err := os.Stat(filepath.Join(s.run, "preview.raw"))
-	if err != nil || s.preview != 1 || s.sample != "" || s.playName != "My Beat" || s.playTo != "me" || st.Size() < 44000*4 || st.Size()%4 != 0 {
-		t.Fatal(err, s.preview, s.playTo)
+	if err != nil || s.playTo != "me" || st.Size() < 44000*4 || st.Size()%4 != 0 {
+		t.Fatal(err, s.playTo)
 	}
 	s.command("stop")
-	if s.preview != 0 {
+	plays(0)
+	s.command("row 1 me")
+	plays(3)
+	s.command("audition me")
+	if s.preview != 0 || s.Audition {
 		t.Fatal("still playing")
+	}
+	s.command("audition me")
+	again := &service{dir: s.dir, run: s.run, shelf: shelf{models: s.models}}
+	again.loadModels()
+	if !again.Audition {
+		t.Fatal("not remembered")
 	}
 }
 
@@ -465,7 +497,7 @@ func TestPace(t *testing.T) {
 	last := 0.0
 	for ms := 0; ms <= 40000; ms += 250 { // 10 s a chunk
 		at := time.Duration(ms) * time.Millisecond
-		got, left := p.at(at, float64(ms/10000)/4)
+		got, left := p.at(at, ms/10000)
 		if got < last || got > 1 {
 			t.Fatal("went back", ms, last, got)
 		}

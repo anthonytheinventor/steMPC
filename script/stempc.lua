@@ -7,7 +7,7 @@ local dev = stempc
 local ROOTS = { "/nvme", "/storage", "/data/UserData", "/sdcard" }
 local FOLDER = "/MPC Documents/Devices/steMPC/"
 local IDLE_MS = 500
-local TICK_MS = 150 -- one sample per tick, so the screen never stalls for long
+local TICK_MS = 150
 
 local LOOK_EVERY = 4 -- idle ticks between looks at the pool
 
@@ -201,8 +201,9 @@ function dev.HandleTimer()
 		end
 		return
 	end
-	local f = job.files[job.at]
-	if f then
+	-- all in one go: MPC opens a progress window for each sample, which flashes when there is time between them
+	while job.files[job.at] do
+		local f = job.files[job.at]
 		local names = poolNames()
 		local name, n = f.name, 1
 		while names[name] do
@@ -215,7 +216,6 @@ function dev.HandleTimer()
 		end
 		f.added, f.ok = name, ok
 		job.at = job.at + 1
-		return
 	end
 	-- count what really arrived; AddSample returns nothing
 	local names, readable = poolNames()

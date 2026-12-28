@@ -35,12 +35,13 @@ static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "umodel", "dlte
                                      "dabout", "dstems", "dsize", "dlicence", "dnote", "dby", "dlink"};
 
 /* parameters that show one of a few things; the service sends the word */
-enum { E_PHASE, E_MVIEW, E_ACT, E_COUNT };
-static const char *ENUMS[E_COUNT] = {"phase", "mview", "act"};
+enum { E_PHASE, E_MVIEW, E_ACT, E_AUDITION, E_COUNT };
+static const char *ENUMS[E_COUNT] = {"phase", "mview", "act", "audition"};
 static const char *WORDS[E_COUNT][9] = {
-    {"model", "ready", "work", "done", "saved", "error"},
+    {"model", "empty", "ready", "work", "done", "saved", "error"},
     {"list", "detail"},
     {"hidden", "none", "part", "busy", "installed", "used", "sure"},
+    {"off", "on"},
 };
 
 /* The two lists. The service sends all the rows; which of them are on the screen is decided here, so that scrolling is quick.
@@ -51,7 +52,7 @@ static const struct list_def {
     const char *line, *tap, *drag, *bar, *col[COLS];
     int rows;
 } LISTS[L_COUNT] = {
-    {"pool", "ptap", "pdrag", "pbar", {"row"}, 8},
+    {"pool", "ptap", "pdrag", "pbar", {"row", NULL, NULL}, 7},
     {"model", "mtap", "mdrag", "mbar", {NULL, "mrow", "msize", "mstems", "mlic", "mstat"}, 7}, /* the first is the command a tap sends */
 };
 #define BAR_FRAMES 28 /* in bar.png and bar2.png: nothing, then the places of the handle */
@@ -62,8 +63,8 @@ typedef struct {
 } row_t;
 
 typedef struct {
-    char text[T_COUNT][TXT], opt[OPTS][TXT], playto[24], show[TXT], playname[TXT];
-    int opt_on[OPTS], e[E_COUNT], preview, playwait, n[L_COUNT];
+    char text[T_COUNT][TXT], opt[OPTS][TXT], playto[24], show[TXT];
+    int opt_on[OPTS], e[E_COUNT], preview, opt_icon[OPTS], n[L_COUNT];
     float progress, dlprogress;
     row_t *row[L_COUNT];
     char *buf; /* what the rows point into */
@@ -79,7 +80,6 @@ typedef struct {
  * lifts. So a touch is a tap unless the finger moves soon after. */
 typedef struct {
     int list, row;      /* of the tap that waits; row < 0: none */
-    int play;           /* it is on the row's play button */
     long long down;     /* when */
     int dragging;
     float at;           /* how far the finger is, in rows */
@@ -100,6 +100,7 @@ typedef struct {
     view_t v;
     float top[L_COUNT];
     finger_t finger;
+    long long switched; /* when a stem or audition last was */
     int sock;
     char id[24]; /* tells this instance's previews from another's */
     clip_t *_Atomic next, *_Atomic dead;
@@ -197,11 +198,10 @@ static void parse(char *b, view_t *v) {
         else if (!strcmp(l, "preview")) v->preview = atoi(e);
         else if (!strcmp(l, "playto")) snprintf(v->playto, sizeof v->playto, "%s", e);
         else if (!strcmp(l, "show")) put(v->show, e);
-        else if (!strcmp(l, "playname")) put(v->playname, e);
-        else if (!strcmp(l, "playwait")) v->playwait = atoi(e);
         else if (!strncmp(l, "opt", 3) && l[3] >= '1' && l[3] < '1' + OPTS) {
             if (!l[4]) put(v->opt[l[3] - '1'], e);
-            else v->opt_on[l[3] - '1'] = *e == '1';
+            else if (!strcmp(l + 4, "_on")) v->opt_on[l[3] - '1'] = *e == '1';
+            else v->opt_icon[l[3] - '1'] = atoi(e);
         }
     }
 }
@@ -270,16 +270,6 @@ static void show_view(st_t *s, view_t *v) {
     s->rev++;
 }
 
-/* what a sample's play button shows */
-enum { P_NONE, P_PLAY, P_WAIT, P_STOP };
-static int play_state(st_t *s, int i) {
-    const view_t *v = &s->v;
-    if (i >= v->n[L_POOL]) return P_NONE;
-    const char *name = v->row[L_POOL][i].cell[0];
-    if (!name || strcmp(name, v->playname)) return P_PLAY;
-    return v->playwait ? P_WAIT : atomic_load(&s->playing) ? P_STOP : P_PLAY;
-}
-
 /* a tap that no movement followed */
 static void settle_tap(st_t *s, long long now) {
     char c[CMD] = "";
@@ -288,11 +278,10 @@ static void settle_tap(st_t *s, long long now) {
     if (f->row >= 0 && now - f->down >= TAP_MS) {
         int i = first_row(s, f->list) + f->row;
         if (i < s->v.n[f->list]) {
-            if (f->play && play_state(s, i) == P_PLAY) snprintf(c, sizeof c, "play %s %d", s->id, i + 1);
-            else if (f->play) {
+            if (f->list == L_POOL && s->v.row[L_POOL][i].on && atomic_load(&s->playing)) { /* again: stop */
                 atomic_store(&s->stop, 1);
                 strcpy(c, "stop");
-            } else if (f->list == L_POOL) snprintf(c, sizeof c, "row %d", i + 1);
+            } else if (f->list == L_POOL) snprintf(c, sizeof c, "row %d %s", i + 1, s->id);
             else if (s->v.row[f->list][i].cell[0]) snprintf(c, sizeof c, "%s", s->v.row[f->list][i].cell[0]);
         }
         f->row = -1;
@@ -370,7 +359,7 @@ static void *create(const char *d) {
     st_t *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     pthread_mutex_init(&s->mu, NULL);
-    s->v.e[E_PHASE] = 5;
+    s->v.e[E_PHASE] = 6;
     s->finger.row = -1;
     strcpy(s->v.text[T_STATUS], "Starting");
     static atomic_int count;
@@ -409,14 +398,13 @@ static void midi(void *i, const uint8_t *m, int n) { (void)i, (void)m, (void)n; 
 static const char *PLAIN[] = {"start", "cancel", "download", "use", "remove", "keep", "delete", "back"};
 static const char *TAPPED[] = {"addpool"};
 
-static void tap(st_t *s, int l, int row, int play) {
+static void tap(st_t *s, int l, int row) {
     long long now = now_ms();
     pthread_mutex_lock(&s->mu);
     finger_t *f = &s->finger;
     int running = f->speed != 0; /* a touch stops it, and does nothing else */
     memset(f, 0, sizeof *f);
     f->list = l;
-    f->play = play;
     f->row = running ? -1 : row;
     f->down = f->since = now;
     pthread_mutex_unlock(&s->mu);
@@ -453,23 +441,30 @@ static void set_param(void *inst, const char *key, const char *val) {
     float v = strtof(val, NULL);
     for (int l = 0; l < L_COUNT; l++) {
         int i = row_key(key, LISTS[l].tap, &rest);
-        if (i >= 0) tap(s, l, i, 0);
+        if (i >= 0) tap(s, l, i);
         else if (!strcmp(key, LISTS[l].drag)) drag(s, l, (v - 0.5f) * DRAG_ROWS);
         else continue;
         return;
     }
-    int i = row_key(key, "playtap", &rest);
+    if (!strcmp(key, "odrag")) return;
+    int i = row_key(key, "opttap", &rest);
     if (i >= 0) {
-        tap(s, L_POOL, i, 1);
+        long long now = now_ms(); /* a switch must not turn twice for one touch */
+        if (now - s->switched < 150) return;
+        s->switched = now;
+        if (i < OPTS) snprintf(c, sizeof c, "opt %d", i + 1);
+        else snprintf(c, sizeof c, "audition %s", s->id);
+        send_cmd(s, c);
         return;
     }
     if (v < 0.5f) return; /* the rest are taps */
-    if ((i = row_key(key, "opt", &rest)) >= 0) {
-        snprintf(c, sizeof c, "opt %d", i + 1);
-        send_cmd(s, c);
-    } else if (!strcmp(key, "addpool")) send_cmd(s, "pool");
+    if (!strcmp(key, "addpool")) send_cmd(s, "pool");
     else for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) send_cmd(s, key);
 }
+
+/* the place of a stem's picture in icons.png and tags.png: nothing, then each one off and on */
+#define ICONS 7
+static float icon(int kind, int on) { return kind > 0 && kind <= ICONS ? (float)(2 * kind - 1 + on) / (2 * ICONS) : 0; }
 
 static float bar(const st_t *s, int l) {
     float m = max_top(s, l);
@@ -485,17 +480,23 @@ static int get_param(void *inst, const char *key, char *b, int n) {
     if (!strcmp(key, "display_rev")) r = snprintf(b, n, "%u", s->rev);
     else if (!strcmp(key, "progress")) r = snprintf(b, n, "%.4f", v->progress);
     else if (!strcmp(key, "dlprogress")) r = snprintf(b, n, "%.4f", v->dlprogress);
-    else if (row_key(key, "playtap", &rest) >= 0) r = snprintf(b, n, "0.5");
-    else if ((i = row_key(key, "pstat", &rest)) >= 0) r = snprintf(b, n, "%d", play_state(s, first_row(s, L_POOL) + i));
     else if (!strcmp(key, "playing")) r = snprintf(b, n, "%d", atomic_load(&s->playing));
     else if ((i = row_key(key, "opt", &rest)) >= 0 && i < OPTS) {
         if (!*rest) t = v->opt[i];
         else if (!strcmp(rest, "_on")) r = snprintf(b, n, "%d", v->opt_on[i]);
     } else {
+        if (!strcmp(key, "aud_1")) t = "AUDITION";
+        if (!strcmp(key, "aud_1_on")) r = snprintf(b, n, "%d", v->e[E_AUDITION]);
         for (i = 0; i < T_COUNT; i++) if (!strcmp(key, TEXTS[i])) t = v->text[i];
         for (i = 0; i < E_COUNT; i++) if (!strcmp(key, ENUMS[i])) r = snprintf(b, n, "%d", v->e[i]);
         for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) r = snprintf(b, n, "0");
         for (i = 0; i < COUNT(TAPPED); i++) if (!strcmp(key, TAPPED[i])) r = snprintf(b, n, "0");
+        if ((i = row_key(key, "opttap", &rest)) >= 0 || !strcmp(key, "odrag")) r = snprintf(b, n, "0.5");
+        if ((i = row_key(key, "oicon", &rest)) >= 0 && i < OPTS) r = snprintf(b, n, "%.4f", icon(v->opt_icon[i], v->opt_on[i]));
+        if ((i = row_key(key, "tagicon", &rest)) >= 0) {
+            i += first_row(s, L_POOL);
+            r = snprintf(b, n, "%.4f", i < v->n[L_POOL] && v->row[L_POOL][i].cell[1] ? icon(atoi(v->row[L_POOL][i].cell[1]), 0) : 0);
+        }
         for (int l = 0; l < L_COUNT; l++) {
             const struct list_def *d = &LISTS[l];
             if (row_key(key, d->tap, &rest) >= 0 || !strcmp(key, d->drag)) r = snprintf(b, n, "0.5");

@@ -25,18 +25,6 @@ const (
 	silence    = 0.001
 )
 
-// A split says which engine stems make each file. nil parts = everything not named by the others.
-type part struct {
-	name string
-	from []string
-}
-type split struct {
-	name  string
-	parts []part
-}
-
-const maxSplits = 6
-
 // names are the stems a model gives, what is left over included.
 func (m model) names() []string {
 	if m.Rest == "" {
@@ -45,47 +33,33 @@ func (m model) names() []string {
 	return append(append([]string(nil), m.Stems...), m.Rest)
 }
 
-// list names what a split gives: "Drums, bass, vocals".
-func list(names ...string) string {
-	usual := []string{"Drums", "Bass", "Vocals", "Guitar", "Piano"} // then the rest, as the model has it
-	names = slices.Clone(names)
+const maxStems = 6 // of one model, on the screen
+
+// usual is the order the stems are shown in; others come after these, as the model has them.
+var usual = []string{"Drums", "Bass", "Vocals", "Guitar", "Piano"}
+
+// shown are the stems a model gives, in the order of the screen.
+func (m model) shown() []string {
+	l := slices.Clone(m.names())
 	place := func(n string) int {
 		if i := slices.Index(usual, n); i >= 0 {
 			return i
 		}
 		return len(usual)
 	}
-	slices.SortStableFunc(names, func(a, b string) int { return place(a) - place(b) })
-	return names[0] + strings.ToLower(strings.Join(append([]string{""}, names[1:]...), ", "))
+	slices.SortStableFunc(l, func(a, b string) int { return place(a) - place(b) })
+	return l
 }
 
-func only(n string) split { return split{n, []part{{n, []string{n}}}} }
-
-func (m model) has(names ...string) bool {
-	for _, n := range names {
-		if !slices.Contains(m.names(), n) {
-			return false
+// wanted are the stems that aren't switched off; all of them when none is left.
+func (m model) wanted(off map[string]bool) (l []string) {
+	for _, n := range m.shown() {
+		if !off[n] {
+			l = append(l, n)
 		}
 	}
-	return true
-}
-
-// splits are the choices a model allows, at most maxSplits.
-func (m model) splits() (l []split) {
-	names := m.names()
-	all := split{list(names...), nil}
-	for _, n := range names {
-		all.parts = append(all.parts, part{n, []string{n}})
-	}
-	if m.has("Drums", "Bass", "Vocals") && len(names) > 4 {
-		four := []part{{"Drums", []string{"Drums"}}, {"Bass", []string{"Bass"}}, {"Vocals", []string{"Vocals"}}, {"Other", nil}}
-		return []split{all, {list("Drums", "Bass", "Vocals", "Other"), four}, {list("Vocals", "Music"), []part{four[2], {"Music", nil}}}, only("Drums"), only("Bass"), only("Vocals")}
-	}
-	l = append(l, all)
-	for _, n := range names {
-		if len(names) > 1 && len(l) < maxSplits {
-			l = append(l, only(n))
-		}
+	if len(l) == 0 {
+		return m.shown()
 	}
 	return
 }
@@ -98,42 +72,6 @@ func (s stem) peak() float32 {
 		p = max(p, s.l[i], -s.l[i], s.r[i], -s.r[i])
 	}
 	return p
-}
-
-// mix adds the engine's stems up into the files a split asks for.
-func mix(sp split, names []string, in []stem) []stem {
-	named := map[string]bool{}
-	for _, p := range sp.parts {
-		for _, n := range p.from {
-			named[n] = true
-		}
-	}
-	out := make([]stem, len(sp.parts))
-	for pi, p := range sp.parts {
-		var use []int
-		for i, n := range names {
-			want := p.from == nil && !named[n]
-			for _, f := range p.from {
-				want = want || f == n
-			}
-			if want {
-				use = append(use, i)
-			}
-		}
-		if len(use) == 1 {
-			out[pi] = in[use[0]]
-			continue
-		}
-		o := stem{make([]float32, len(in[0].l)), make([]float32, len(in[0].l))}
-		for _, i := range use {
-			for k := range o.l {
-				o.l[k] += in[i].l[k]
-				o.r[k] += in[i].r[k]
-			}
-		}
-		out[pi] = o
-	}
-	return out
 }
 
 func chunks(frames int64) int {
@@ -157,7 +95,7 @@ func memAvailableMB() int {
 type made struct{ Path, Name string }
 
 // separate runs the whole job and returns the files it made and the stems left out for being silent.
-func separate(ctx context.Context, dir string, m model, sp split, src, to, base string, taken map[string]bool, progress func(float64, time.Duration, string)) (files []made, silent []string, err error) {
+func separate(ctx context.Context, dir string, m model, want []string, src, to, base string, taken map[string]bool, progress func(float64, time.Duration, string)) (files []made, silent []string, err error) {
 	w, err := wavHeader(src)
 	if err != nil {
 		return nil, nil, err
@@ -214,8 +152,11 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 		}
 		raw = append(raw, stem{l, r})
 	}
-	out := mix(sp, m.names(), raw)
-	// one gain for all of them, so they still add up to the original
+	out := make([]stem, len(want))
+	for i, n := range want {
+		out[i] = raw[slices.Index(m.names(), n)]
+	}
+	// one gain for all of them, so they keep their balance
 	var top float32
 	for _, o := range out {
 		top = max(top, o.peak())
@@ -224,23 +165,8 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 	if top > 1 {
 		gain = 1 / top
 	}
-	base = strings.Trim(strings.Map(func(r rune) rune {
-		if r < 32 || strings.ContainsRune(`/\\:*?"<>|`, r) {
-			return '_'
-		}
-		return r
-	}, base), " .")
-	if base == "" {
-		base = "Sample"
-	}
-	folder, suffix, err := newFolder(to, base, func(suffix string) bool {
-		for _, p := range sp.parts {
-			if taken[base+" "+p.name+suffix] {
-				return false
-			}
-		}
-		return true
-	})
+	base = fileName(base)
+	folder, err := newFolder(to, base)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -250,10 +176,10 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 			break
 		}
 		if o.peak() < silence {
-			silent = append(silent, sp.parts[i].name)
+			silent = append(silent, want[i])
 			continue
 		}
-		f := made{Name: base + " " + sp.parts[i].name + suffix}
+		f := made{Name: stemName(base+" "+want[i], taken)}
 		f.Path = filepath.Join(folder, f.Name+".wav")
 		if err = writeWav(f.Path, o.l, o.r, false, gain); err != nil {
 			break
@@ -269,25 +195,45 @@ func separate(ctx context.Context, dir string, m model, sp split, src, to, base 
 	return files, silent, err
 }
 
-// newFolder makes a folder for one split. The suffix that makes it new also goes on the stems' names, so that each has a name
-// of its own in the pool, the same as its file's.
-func newFolder(in, base string, free func(suffix string) bool) (path, suffix string, err error) {
+// fileName is a sample's name as a file can have it.
+func fileName(n string) string {
+	n = strings.Trim(strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, n), " .")
+	if n == "" {
+		return "Sample"
+	}
+	return n
+}
+
+// stemName is a stem's name in the pool, and its file's: with a number only if the project has one of that name already.
+func stemName(name string, taken map[string]bool) string {
+	for i, n := 2, name; ; i++ {
+		if !taken[n] {
+			return n
+		}
+		n = fmt.Sprintf("%s %d", name, i)
+	}
+}
+
+// newFolder makes a folder for one split, so that files of earlier ones, which other projects may use, stay as they are.
+func newFolder(in, base string) (path string, err error) {
 	if err := os.MkdirAll(in, 0755); err != nil {
-		return "", "", fmt.Errorf("can't save the stems: %w", err)
+		return "", fmt.Errorf("can't save the stems: %w", err)
 	}
 	for i := 1; i < 1000; i++ {
+		path = filepath.Join(in, base)
 		if i > 1 {
-			suffix = fmt.Sprintf(" %d", i)
+			path += fmt.Sprintf(" %d", i)
 		}
-		if !free(suffix) {
-			continue
-		}
-		path = filepath.Join(in, base+suffix)
 		if err = os.Mkdir(path, 0755); err == nil || !os.IsExist(err) {
 			return
 		}
 	}
-	return "", "", errors.New("too many splits of this sample")
+	return "", errors.New("too many splits of this sample")
 }
 
 func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64, time.Duration)) error {
@@ -325,65 +271,64 @@ func runEngine(ctx context.Context, dir string, m model, in, out string, n int, 
 			<-done
 			return ctx.Err()
 		case <-tick.C:
-			progress(pace.at(time.Since(start), log.percent()))
+			progress(pace.at(time.Since(start), log.count()))
 		}
 	}
 }
 
-// pace turns the engine's reports, which come once per chunk, into a steady percentage and the time left. It measures
-// this MPC on this run: until the first chunk is done there is no time to show.
+// pace turns the engine's reports, one for each chunk it has finished, into a steady percentage and the time left. Every
+// chunk takes the same time, the last too, however little of the sample is in it. The time is measured on this run: until
+// the first chunk is done there is none to show.
 type pace struct {
 	n, done int
 	at0     time.Duration // when the last chunk finished
 	each    time.Duration
 }
 
-func (p *pace) at(t time.Duration, engine float64) (float64, time.Duration) {
-	if d := int(math.Round(engine * float64(p.n))); d > p.done {
-		p.done, p.at0, p.each = d, t, t/time.Duration(d)
-	}
-	in := (t - p.at0).Seconds()
-	part := in / (in + 10) // no measure yet: creep, never arriving
-	var left time.Duration
-	if p.each > 0 {
-		part = min(in/p.each.Seconds(), 0.98)
-		left = max(time.Second, time.Duration(p.n-p.done)*p.each-(t-p.at0))
+const usualChunk = 13500 * time.Millisecond // on an MPC Live III, with 6 stems
+
+func (p *pace) at(t time.Duration, done int) (float64, time.Duration) {
+	if done = min(done, p.n); done > p.done {
+		p.done, p.at0, p.each = done, t, t/time.Duration(done)
 	}
 	if p.done >= p.n {
 		return 1, 0
 	}
-	return (float64(p.done) + 0.98*part) / float64(p.n), left
+	each, left := usualChunk, time.Duration(0)
+	if p.each > 0 {
+		each = p.each
+		left = max(time.Second, time.Duration(p.n-p.done)*each-(t-p.at0))
+	}
+	part := float64(t-p.at0) / float64(each)
+	if part > 0.9 { // late: slower and slower, never there
+		part = 1 - 0.1*math.Exp(-(part-0.9)/0.1)
+	}
+	return (float64(p.done) + part) / float64(p.n), left
 }
 
-// tail keeps the end of the engine's output.
+// tail keeps the end of the engine's output, and counts its progress reports ("45 %\r").
 type tail struct {
-	b  []byte
-	mu sync.Mutex
+	b       []byte
+	reports int
+	mu      sync.Mutex
 }
 
 func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	from := max(0, len(t.b)-1) // a report may come in two pieces
 	t.b = append(t.b, p...)
+	t.reports += bytes.Count(t.b[from:], []byte("%\r"))
 	if len(t.b) > 4096 {
 		t.b = append([]byte(nil), t.b[len(t.b)-2048:]...)
 	}
 	return len(p), nil
 }
 
-func (t *tail) percent() float64 {
+func (t *tail) count() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := bytes.LastIndex(t.b, []byte(" %"))
-	if i < 0 {
-		return 0
-	}
-	j := i
-	for j > 0 && t.b[j-1] >= '0' && t.b[j-1] <= '9' {
-		j--
-	}
-	n, _ := strconv.Atoi(string(t.b[j:i]))
-	return float64(n) / 100
+	return t.reports
 }
 
 func (t *tail) last() string {

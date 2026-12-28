@@ -17,9 +17,10 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 - [ ] The list follows the pool: add a sample in MPC, load another project. It scrolls, the picked sample is highlighted
 - [ ] 6 stems: they are **in the sample pool** and the list, with the right names, and they play
 - [ ] Pick a sample that is only in a saved project, one from Samples, and one from an expansion (asks to save the project first)
-- [ ] The play button of a row: plays it without picking it, stops it, and moves on to another row; stems too
+- [ ] AUDITION on: a tap picks and plays, a second tap stops; off: a tap only picks. It stays as it was after a restart
 - [ ] Stems from a split before the restart go in with ADD TO POOL after it
-- [ ] 4 stems, vocals + music, and one "only" split
+- [ ] Only the stems that are switched on are made; the last one can't be switched off
+- [ ] Stems show their picture in the list; other samples show none
 - [ ] A song with vocals and guitar
 - [ ] Press SPLIT while the sequence plays: playback stops
 - [ ] Cancel half way: nothing is left behind

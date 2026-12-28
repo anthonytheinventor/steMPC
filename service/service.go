@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,26 +22,24 @@ type service struct {
 	dir, run string
 	script   string // the controller script's folder in MPC's Devices folder
 	shelf
-	pool      []poolSample
-	focus     string // the plugin scrolls to this sample when it shows up
-	finding   int    // number of the last search for a file
-	drives    func() []string
-	stems     []made // of the last split; kept across restarts
-	pending   bool   // they are not in the pool yet
-	phase     string // model, ready, work, done, saved, error
-	status    string
-	detail    string
-	prog      float64
-	sample    string // the picked sample's file
-	name      string // and its name in the pool
-	info      wavInfo
-	split     int
-	cancel    context.CancelFunc
-	preview   int // number of the last preview, for playTo; 0 = stopped
-	previews  int
-	playTo    string
-	playName  string // the sample it is of
-	playWait  bool   // its file is being looked for or read
+	pool     []poolSample
+	focus    string // the plugin scrolls to this sample when it shows up
+	finding  int    // number of the last search for a file
+	drives   func() []string
+	stems    []made // of the last split; kept across restarts
+	pending  bool   // they are not in the pool yet
+	phase    string // model, ready, work, done, saved, error
+	status   string
+	detail   string
+	prog     float64
+	sample   string // the picked sample's file
+	name     string // and its name in the pool
+	info     wavInfo
+	cancel   context.CancelFunc
+	preview  int // number of the last preview, for playTo; 0 = stopped
+	previews int
+	playTo   string
+	settings
 	seen      time.Time
 	last      string
 	jobs      int
@@ -61,7 +60,7 @@ func (s *service) settle() {
 		return
 	}
 	if s.pending && len(s.stems) > 0 {
-		s.phase, s.status = "saved", fmt.Sprintf("%d stems saved, not in the pool yet", len(s.stems))
+		s.phase, s.status = "saved", count(len(s.stems), "stem")+" saved, not in the pool yet"
 		s.detail = "Press ADD TO POOL to add them to this project"
 		if s.link < 0 {
 			s.detail = "Restart MPC once, then press ADD TO POOL"
@@ -89,7 +88,11 @@ func row(o *strings.Builder, list string, on bool, cells ...string) {
 func (s *service) publish() {
 	var o strings.Builder
 	put := func(k, v string) { fmt.Fprintf(&o, "%s=%s\n", k, clean(v)) }
-	put("phase", s.phase)
+	phase := s.phase
+	if phase == "ready" && s.sample == "" {
+		phase = "empty"
+	}
+	put("phase", phase)
 	put("status", s.status)
 	put("detail", s.detail)
 	put("progress", fmt.Sprintf("%.3f", s.prog))
@@ -98,10 +101,9 @@ func (s *service) publish() {
 	s.putModels(put, &o)
 	put("path", s.poolTitle())
 	put("show", s.focus)
-	put("playname", s.playName)
-	put("playwait", map[bool]string{true: "1", false: "0"}[s.playWait])
+	put("audition", map[bool]string{true: "on", false: "off"}[s.Audition])
 	for _, p := range s.pool {
-		row(&o, "pool", p.name == s.name, p.name)
+		row(&o, "pool", p.name == s.name, p.name, strconv.Itoa(iconOf(p.stem)))
 	}
 	if o.String() == s.last {
 		return
@@ -135,7 +137,7 @@ func (s *service) command(c string) {
 		return
 	case "stop":
 		s.previews++ // one that is on its way isn't wanted either
-		s.preview, s.playWait = 0, false
+		s.preview = 0
 		return
 	case "cancel":
 		if s.cancel != nil {
@@ -150,23 +152,28 @@ func (s *service) command(c string) {
 		return
 	}
 	switch f[0] {
-	case "row":
+	case "row": // "row 3 <plugin>"
 		s.pick(n - 1)
-	case "opt":
-		if n > 0 && n <= len(s.model().splits()) {
-			s.split = n - 1
+		if s.Audition && len(f) > 2 {
+			s.play(n-1, f[2])
 		}
+	case "audition": // "audition <plugin>"
+		s.Audition = !s.Audition
+		s.saveSettings()
+		if !s.Audition {
+			s.previews++
+			s.preview = 0
+		} else if i := slices.IndexFunc(s.pool, func(p poolSample) bool { return p.name == s.name }); i >= 0 {
+			s.play(i, arg)
+		}
+	case "opt":
+		s.toggle(n - 1)
 	case "open":
 		s.lookAt(strings.TrimPrefix(c, "open "))
 	case "use":
 		s.useModel(s.looked())
 	case "remove", "keep", "delete":
 		s.discard(f[0])
-	case "play":
-		if len(f) > 2 {
-			i, _ := strconv.Atoi(f[2])
-			s.play(i-1, arg)
-		}
 	case "download":
 		if m := s.looked(); m.Size > 0 && !m.installed(s.modelDir()) {
 			s.dlBusy, s.sure, s.dlText, s.dlProg = true, false, "Connecting", 0
@@ -185,10 +192,61 @@ func (s *service) command(c string) {
 		default:
 			s.phase, s.status, s.preview = "work", "Starting", 0
 			s.previews++
-			s.playWait = false
 			s.background(s.doSplit)
 		}
 	}
+}
+
+// settings are what the user chose, kept with the models since that folder outlives an update.
+type settings struct {
+	Audition bool     // play a sample when it is picked
+	Off      []string // stems that aren't wanted
+}
+
+func (s *service) saveSettings() {
+	b, _ := json.Marshal(s.settings)
+	writeAtomic(filepath.Join(s.modelDir(), "settings"), string(b))
+}
+
+func (s *service) loadSettings() {
+	b, _ := os.ReadFile(filepath.Join(s.modelDir(), "settings"))
+	json.Unmarshal(b, &s.settings)
+}
+
+func (s *service) off() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range s.Off {
+		m[n] = true
+	}
+	return m
+}
+
+// toggle switches a stem of the model in use on or off. The last one stays on.
+func (s *service) toggle(i int) {
+	m := s.model()
+	if i < 0 || i >= len(m.shown()) {
+		return
+	}
+	name, on := m.shown()[i], m.wanted(s.off())
+	if !slices.Contains(on, name) {
+		s.Off = slices.DeleteFunc(s.Off, func(n string) bool { return n == name })
+	} else if len(on) > 1 {
+		s.Off = append(s.Off, name)
+	}
+	s.saveSettings()
+}
+
+// iconOf is the place of a stem's picture in the plugin's strips; 0 is none.
+func iconOf(stem string) int {
+	if stem == "" {
+		return 0
+	}
+	for i, l := range []string{"Drums", "Bass", "Vocals Lead Backing Male Female Voice Breath", "Guitar", "Piano", "Music Melody Rhythm"} {
+		if slices.Contains(strings.Fields(l), stem) {
+			return i + 1
+		}
+	}
+	return 7
 }
 
 const previewSeconds = 60
@@ -202,7 +260,6 @@ func (s *service) doPreview(path, to string, id int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if id == s.previews {
-		s.playWait = false
 		if err != nil {
 			s.fail("Can't play this sample", err.Error())
 		} else if s.phase != "work" {
@@ -280,7 +337,7 @@ func (s *service) doDownload(ctx context.Context) error {
 
 func (s *service) doSplit(ctx context.Context) error {
 	s.mu.Lock()
-	src, name, sp, m := s.sample, s.name, s.model().splits()[s.split], s.model()
+	src, name, want, m := s.sample, s.name, s.model().wanted(s.off()), s.model()
 	taken := map[string]bool{}
 	for _, p := range s.pool {
 		taken[p.name] = true
@@ -291,7 +348,7 @@ func (s *service) doSplit(ctx context.Context) error {
 		return errors.New("stop playback first")
 	} // no answer: go on, the stems are still saved
 	s.setLink(err == nil)
-	files, silent, err := separate(ctx, s.dir, m, sp, src, stemsFolder(src, s.drives()), name, taken, func(p float64, left time.Duration, what string) {
+	files, silent, err := separate(ctx, s.dir, m, want, src, stemsFolder(src, s.drives()), name, taken, func(p float64, left time.Duration, what string) {
 		detail := ""
 		if left > 0 {
 			detail = human(left) + " left"
@@ -331,7 +388,7 @@ func (s *service) finish(ctx context.Context, note string) {
 		s.pending, s.focus = false, files[0].Name
 		s.keepStems()
 		go s.readPool()
-		s.phase, s.status, s.detail, s.prog = "done", fmt.Sprintf("%d stems added to the pool", n), note, 1
+		s.phase, s.status, s.detail, s.prog = "done", count(n, "stem")+" added to the pool", note, 1
 	} else {
 		s.settle()
 		if err == nil {
@@ -366,6 +423,13 @@ func (s *service) loadStems() {
 		}
 	}
 	s.pending = k.Pending && len(s.stems) > 0
+}
+
+func count(n int, what string) string {
+	if n != 1 {
+		what += "s"
+	}
+	return fmt.Sprintf("%d %s", n, what)
 }
 
 func human(d time.Duration) string {
