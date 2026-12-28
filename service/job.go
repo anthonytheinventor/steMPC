@@ -239,10 +239,10 @@ func newFolder(in, base string) (path string, err error) {
 func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64, time.Duration)) error {
 	args := []string{filepath.Join(dir, "bs_roformer-cli"), m.path(filepath.Join(dir, "models")), in, out, "--chunk-size", strconv.Itoa(chunk), "--overlap", "1"}
 	if ts, err := exec.LookPath("taskset"); err == nil && runtime.NumCPU() >= 8 {
-		args = append([]string{ts, "f0"}, args...) // the four fast cores
+		args = append([]string{ts, "ff"}, args...) // all eight cores: the fast ones (4-7) do most of it, the slow ones help
 	}
 	c := exec.Command(args[0], args[1:]...)
-	c.Env = append(os.Environ(), "BSR_FORCE_CPU=1", "BSR_THREADS=4", "BSR_PIN=4,5,6,7", "BSR_XFADE="+strconv.Itoa(xfade))
+	c.Env = append(os.Environ(), "BSR_FORCE_CPU=1", "BSR_THREADS=8", "BSR_BIG=4", "BSR_PIN=4,5,6,7,0,1,2,3", "BSR_XFADE="+strconv.Itoa(xfade))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	log := &tail{}
 	c.Stdout, c.Stderr = log, log

@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 ## [Unreleased]
 
+### Changed
+
+- Splits take a little over half the time. On a Live III a 15-second sample has its stems ready in 31 seconds, down from about 55. The stems sound the same.
+
 ## [0.1.1] - 2026-12-27
 
 ### Changed

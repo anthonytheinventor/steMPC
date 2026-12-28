@@ -32,8 +32,14 @@ stems, in each drive's `Samples` and `MPC Documents`, then in the rest of the dr
 **Progress.** The engine reports once per chunk. The time left comes from how long this run's chunks took on this MPC, so none is
 shown before the first chunk is done.
 
-**Engine.** BSRoformer.cpp on the four Cortex-A76 cores. `patches/ggml.patch` adds half-precision kernels for that CPU, which
-only 16-bit float (`F16`) models use. Audio is processed in 4-second chunks with a 0.33 s crossfade, about 13.6 s per chunk.
+**Engine.** BSRoformer.cpp on all eight cores. `patches/ggml.patch` adds half-precision kernels for them, which only 16-bit float (`F16`)
+models use. Audio is processed in 4-second chunks with a 0.33 s crossfade, about 7 s per chunk. Most of the speed comes from three things:
+
+- *Work is handed out in small pieces.* The four slow Cortex-A55 cores add about a fifth, and a core that MPC is using doesn't hold up the
+  rest. Split evenly, eight cores were far slower than four. The slow cores have their own version of the matrix kernel, because they can't reorder instructions.
+- *Groups of steps run in one pass* (`bsr_fuse.h`), 64 rows at a time, so what is between them stays in the cache.
+- *Nothing heavy runs one number at a time.* ggml did that for tanh, GELU and the rotary embedding.
+
 The GPU was tried and was slower.
 
 **Models.** `service/catalog.json` lists them, written by `tools/models.py`: each a file on Hugging Face at a pinned revision, with its size
