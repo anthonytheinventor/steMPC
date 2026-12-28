@@ -2,6 +2,8 @@
 
 <p align="center"><i><b>v0.2.0</b> · <a href="https://open-mpc.github.io/#p-stempc"><b>Get it on Open MPC</b></a> · <a href="CHANGELOG.md">changelog</a> · <a href="docs/manual.md">manual</a></i></p>
 
+<p align="center"><img src="docs/screenshots/split.png" width="560" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
+
 ## But why?
 
 - High quality stem separation based on leading open models
@@ -10,9 +12,7 @@
 - More models for vocals, reverb and noise, right in the plugin
 - (Roadmap) [Target specific instruments](docs/roadmap.md#single-instruments) with MVSep models
 - (Roadmap) [Take drum loops apart](docs/roadmap.md#drum-splitting) into kick, snare, cymbals and more
-- Gen2 only, tested on the MPC Live III with MPC OS 3.11
-
-<p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
+- Gen2 only for now, tested on the MPC Live III with MPC OS 3.11. Working to bring it to [Gen1](docs/gen1.md) devices: expect it to be slower, with the same quality
 
 <table>
 <tr>
