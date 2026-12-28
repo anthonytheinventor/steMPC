@@ -90,6 +90,65 @@ func TestStemChoice(t *testing.T) {
 	is("Drums Bass Vocals Guitar Piano Other", "Drums", "Bass", "Vocals", "Guitar", "Piano", "Other")
 }
 
+func TestTree(t *testing.T) {
+	s := service{pool: []poolSample{{name: "A", frames: 90}, {name: "A Bass", frames: 90, stem: "Bass", from: "A"}, {name: "A Bass Drums", frames: 90, stem: "Drums", from: "A Bass"},
+		{name: "A Drums", frames: 90, stem: "Drums", from: "A"}, {name: "B Bass", frames: 50, stem: "Bass", from: "B"}, {name: "C", frames: 70}}}
+	s.settings = settings{ModelSort: 1, PoolSort: 1}
+	is := func(want string) {
+		t.Helper()
+		got := ""
+		for _, n := range s.tree() {
+			got += map[bool]string{true: ">"}[n.under] + s.pool[n.at].name + []string{"", "+", "-"}[n.fold] + "|"
+		}
+		if got != want {
+			t.Error(got)
+		}
+	}
+	is("A-|>A Bass|>A Bass Drums|>A Drums|B Bass|C|")
+	s.dir = t.TempDir()
+	s.sortBy(7)
+	is("B Bass|C|A-|>A Bass|>A Bass Drums|>A Drums|")
+	s.fold(2)
+	s.fold(0) // nothing under it
+	is("B Bass|C|A+|")
+	s.sortBy(7)
+	is("A+|C|B Bass|")
+	s.fold(0)
+	s.sortBy(6)
+	s.sortBy(6)
+	is("C|B Bass|A-|>A Drums|>A Bass|>A Bass Drums|")
+	if (poolSample{frames: 44100 * 8}).length() != "8.0 s" || (poolSample{frames: 44100 * 65}).length() != "1:05" {
+		t.Error("lengths")
+	}
+}
+
+func TestModelSort(t *testing.T) {
+	s := service{dir: t.TempDir(), shelf: shelf{models: models, used: "sw6", more: true}}
+	s.loadSettings()
+	in := func(ok func(a, b model) bool) {
+		t.Helper()
+		l := s.listed()
+		for i := 1; i < len(models); i++ {
+			if !ok(l[i-1], l[i]) {
+				t.Fatal("not sorted", s.ModelSort, l[i-1].Name, l[i].Name)
+			}
+		}
+	}
+	in(func(a, b model) bool { return strings.ToLower(a.Name) <= strings.ToLower(b.Name) })
+	s.sortBy(2)
+	in(func(a, b model) bool { return a.Size <= b.Size })
+	s.sortBy(2)
+	in(func(a, b model) bool { return a.Size >= b.Size })
+	s.sortBy(3)
+	if s.listed()[0].ID != "sw6" {
+		t.Error("the most stems come first")
+	}
+	s.loadSettings()
+	if s.ModelSort != 3 {
+		t.Error("not remembered")
+	}
+}
+
 func TestStemNames(t *testing.T) {
 	taken := map[string]bool{"A Bass": true, "A Bass 2": true}
 	if stemName("A Bass", taken) != "A Bass 3" || stemName("A Drums", taken) != "A Drums" {

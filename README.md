@@ -4,20 +4,18 @@
 
 <p align="center">For the MPC Live III and other Gen2 MPCs on MPC OS 3.11 · <a href="CHANGELOG.md">changelog</a></p>
 
-> [!NOTE]
-> Not released yet. See [docs/RELEASING.md](docs/RELEASING.md) for what is left.
-
-<p align="center"><img src="docs/images/split.png" width="760" alt="The SPLIT screen: the project's sample pool on the left, six stem buttons and SPLIT on the right"></p>
+<p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the project's sample pool on the left, six stem buttons and SPLIT on the right"></p>
 
 ## Why steMPC?
 
 **The stems sound vastly better.** Better than the MPC's native separation, and better than the stem splitters in most desktop
-software. steMPC runs open source models from the BS-RoFormer family, the design that
-[took first place](https://arxiv.org/abs/2309.02612) for music separation in the 2023 Sound Demixing Challenge.
+software. steMPC runs open source models such as BS-RoFormer, the design that
+[took first place](https://arxiv.org/abs/2309.02612) for music separation in the 2023 Sound Demixing Challenge, as well as other
+freely available open source models.
 
 **You get up to 6 stems, not 4.** Guitar and piano come out on their own instead of being buried in "other".
 
-**You choose the model.** Native Stems gives you one. steMPC gives you 62 open models to experiment with. Try a few on the same
+**You choose the model.** Native Stems gives you one. steMPC gives you 62 to experiment with. Try a few on the same
 sample, switch whenever you like, and keep the one that sounds best to you.
 
 | | Native Stems | steMPC |
@@ -36,12 +34,13 @@ sample, switch whenever you like, and keep the one that sounds best to you.
   with one of the first four, browse them all.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
 - **Listen first, listen after.** Preview a sample before you split it, and every stem when it's done.
+- **Keeps things together.** Stems sit under the sample they came from. Fold them away, and sort by name or length.
 - **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
 - **Always know where you are.** Percent done and time left, measured on your MPC as it works. Cancel whenever you like.
 - **Yours to keep.** The stems are 24-bit WAVs, also kept in `Samples/steMPC` on the sample's drive. Your original is never changed.
 - **Private.** Your samples never leave the MPC.
 
-<p align="center"><img src="docs/images/splitting.png" width="760" alt="A split at 35%, with 28 seconds left and a cancel button"></p>
+<p align="center"><img src="docs/screenshots/splitting.png" width="760" alt="A split at 35%, with 28 seconds left and a cancel button"></p>
 
 ## Install
 
@@ -53,11 +52,11 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 1. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, **External Plugin Support** and
    **Unverified Controller Scripts**. MPC saves its settings when it shuts down cleanly, so turn the MPC off with its power
    button and on again.
-2. Unzip `steMPC-<version>-mpc-aarch64.zip`. Copy the folder `portable/Pragmatic Idealist - VST - steMPC` into `VST2 Plugins`
+2. Download `steMPC-<version>-mpc-aarch64.zip` from the [latest release](https://github.com/jhirn/steMPC/releases/latest) and unzip it. Copy the folder `portable/Pragmatic Idealist - VST - steMPC` into `VST2 Plugins`
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
 3. Add **steMPC** as an insert effect on any track. A drum or keygroup track is a natural home. The track's own sound passes
    through unchanged.
-4. Open the **MODELS** tab, pick a model and press **DOWNLOAD**. The 6-stem one is 350 MB, once.
+4. Open the **MODELS** tab, pick a model and press **INSTALL**. The 6-stem one is 350 MB, once.
 5. **Restart the MPC one more time.** This connects steMPC to the sample pool. If you split something before that, nothing is
    lost: press **ADD TO POOL** after the restart.
 
@@ -69,7 +68,7 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 
 ## Models
 
-<p align="center"><img src="docs/images/models.png" width="760" alt="The MODELS screen: each model with its size, number of stems and license"></p>
+<p align="center"><img src="docs/screenshots/models.png" width="760" alt="The MODELS screen: each model with its size, number of stems and license"></p>
 
 The **MODELS** tab lists the models with their size, number of stems and license. At the top it says which one is selected, how much
 room your models take and how much is left. Tap a model to see what it does, who made it and where it comes from. Press **INSTALL** to
@@ -82,7 +81,9 @@ download it, **SELECT** to split with it, and **REMOVE** to get the room back.
 | Mel-Band Kim, by Kimberley Jensen | vocals, music | 457 MB | MIT |
 | De-Reverb, by anvuew | the dry sound, the reverb | 181 MB | GPL-3.0 |
 
-**View more** at the end of the list shows every model we found that steMPC's engine can run. Most models on Hugging Face are of other kinds, and can't.
+Tap a column's header to sort by it, and again to turn the order round. **View more** at the end of the list shows every model we found that steMPC's engine can run. Most models on Hugging Face are of
+other kinds, and can't. That goes for the 4-stem ones and those with more than 6 stems we found too: they are only out there in a format the
+engine doesn't read.
 
 > [!IMPORTANT]
 > The models are made by others and downloaded from Hugging Face, not from us. Some are for non-commercial use only, and many state no

@@ -5,16 +5,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 ## [Unreleased]
 
-## [0.1.0] - not released yet
+## [0.1.0] - 2026-12-27
+
+The first release. Tested on an MPC Live III with MPC OS 3.11 (build 20261129170449).
 
 ### Added
 
 - An insert effect with two tabs: SPLIT (pick, preview, split, cancel) and MODELS.
 - Works on the project's sample pool: pick a sample, get its stems back there. AUDITION plays them as you pick.
 - Percent done and time left, measured during the split.
-- Each stem can be switched on or off. The list shows which samples are stems.
+- Each stem can be switched on or off. Stems are listed under the sample they came
+  from, and can be folded away.
 - 62 models in one list. Each with its size, stems, license and web page. Switch, remove, and see
   the disk space they take.
+- Both lists sort by a tap on a column's header.
 - Finished stems are added to the project's sample pool, and saved in `Samples/steMPC`.
 - ADD TO POOL for stems made before MPC was restarted.
 

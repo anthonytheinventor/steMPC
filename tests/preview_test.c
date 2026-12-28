@@ -18,7 +18,7 @@ static int16_t in[2 * N], out[2 * N];
 
 static void state(int preview, const char *to) {
     FILE *f = fopen("/run/stempc/state.new", "w");
-    fprintf(f, "phase=ready\nstatus=Ready\npreview=%d\nplayto=%s\npool=1\tS0\t0\n", preview, to);
+    fprintf(f, "phase=ready\nstatus=Ready\npreview=%d\nplayto=%s\npool=1\tS0\t0\t\t0\t\n", preview, to);
     fclose(f);
     rename("/run/stempc/state.new", "/run/stempc/state");
 }
@@ -72,15 +72,15 @@ static void lists(void *p) {
     int sock = socket(AF_UNIX, SOCK_DGRAM, 0);
     CHECK(!bind(sock, (void *)&a, sizeof a));
     FILE *f = fopen("/run/stempc/state.new", "w");
-    fprintf(f, "phase=ready\nmview=list\nopt2=Bass\nopt2_on=1\nopt2_icon=2\n");
+    fprintf(f, "phase=ready\nmview=list\nmsort=2\npsort=-1\nopt2=Bass\nopt2_on=1\nopt2_icon=2\n");
     for (int i = 0; i < 40; i++) fprintf(f, "model=%d\topen m%d\tM%d\t%d MB\t2\tMIT\t\n", i == 1, i, i, i * 10);
-    for (int i = 0; i < 3; i++) fprintf(f, "pool=0\tS%d\t%d\n", i, i);
+    for (int i = 0; i < 3; i++) fprintf(f, "pool=0\t%s\t%d\t%s\t%d\t8.0 s\n", i ? "" : "S0", i, i == 1 ? "S1" : i ? "S2" : "", i ? 0 : 2);
     fclose(f);
     rename("/run/stempc/state.new", "/run/stempc/state");
     for (int i = 0; i < 300 && strcmp(get(p, "mrow_1"), "M0"); i++) usleep(10000);
     CHECK(!strcmp(get(p, "mrow_7"), "M6") && !strcmp(get(p, "msize_7"), "60 MB") && !strcmp(get(p, "mlic_1"), "MIT"));
     CHECK(!strcmp(get(p, "mrow_2_on"), "1") && !strcmp(get(p, "mrow_1_on"), "0"));
-    CHECK(!strcmp(get(p, "row_3"), "S2") && !strcmp(get(p, "row_4"), " ") && atof(get(p, "pbar")) == 0 && atof(get(p, "mbar")) > 0);
+    CHECK(!strcmp(get(p, "sub_3"), "S2") && !strcmp(get(p, "row_3"), " ") && !strcmp(get(p, "len_1"), "8.0 s") && !strcmp(get(p, "row_4"), " ") && atof(get(p, "pbar")) == 0 && atof(get(p, "mbar")) > 0);
     sent(sock);
 
     E->set_param(p, "mtap_3", "1");
@@ -94,6 +94,14 @@ static void lists(void *p) {
     E->set_param(p, "opttap_2", "1"); /* one touch may come twice */
     usleep(10000);
     CHECK(!strcmp(sent(sock), "opt 2"));
+    CHECK(atof(get(p, "arrow_2")) == 0.5 && atof(get(p, "arrow_1")) == 0 && atof(get(p, "arrow_6")) == 1 && atof(get(p, "arrow_7")) == 0);
+    CHECK(atof(get(p, "fold_1")) == 1 && atof(get(p, "fold_2")) == 0);
+    E->set_param(p, "osort_7", "1");
+    CHECK(!strcmp(sent(sock), "sort 7"));
+    E->set_param(p, "pfold_1", "1");
+    CHECK(!strcmp(sent(sock), "fold 1"));
+    E->set_param(p, "pfold_2", "1"); /* no arrow there: an ordinary tap */
+    CHECK(!strncmp(sent(sock), "row 2 ", 6));
     E->set_param(p, "opttap_7", "1");
     CHECK(!strncmp(sent(sock), "audition ", 9));
     E->set_param(p, "ptap_7", "1"); /* an empty row */

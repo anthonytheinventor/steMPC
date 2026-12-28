@@ -23,8 +23,9 @@ type service struct {
 	script   string // the controller script's folder in MPC's Devices folder
 	shelf
 	pool     []poolSample
-	focus    string // the plugin scrolls to this sample when it shows up
-	finding  int    // number of the last search for a file
+	folded   map[string]bool // samples whose stems aren't shown
+	focus    string          // the plugin scrolls to this sample when it shows up
+	finding  int             // number of the last search for a file
 	drives   func() []string
 	stems    []made // of the last split; kept across restarts
 	pending  bool   // they are not in the pool yet
@@ -102,8 +103,15 @@ func (s *service) publish() {
 	put("path", s.poolTitle())
 	put("show", s.focus)
 	put("audition", map[bool]string{true: "on", false: "off"}[s.Audition])
-	for _, p := range s.pool {
-		row(&o, "pool", p.name == s.name, p.name, strconv.Itoa(iconOf(p.stem)))
+	put("msort", strconv.Itoa(s.ModelSort))
+	put("psort", strconv.Itoa(s.PoolSort))
+	for _, t := range s.tree() {
+		p := s.pool[t.at]
+		top, under := p.name, ""
+		if t.under {
+			top, under = "", p.name
+		}
+		row(&o, "pool", p.name == s.name, top, strconv.Itoa(iconOf(p.stem)), under, strconv.Itoa(t.fold), p.length())
 	}
 	if o.String() == s.last {
 		return
@@ -132,6 +140,12 @@ func (s *service) command(c string) {
 	case "more":
 		s.more = !s.more
 		return
+	case "sort":
+		s.sortBy(n)
+		return
+	case "fold":
+		s.fold(n - 1)
+		return
 	case "back":
 		s.open, s.sure = false, false
 		return
@@ -153,9 +167,14 @@ func (s *service) command(c string) {
 	}
 	switch f[0] {
 	case "row": // "row 3 <plugin>"
-		s.pick(n - 1)
+		t := s.tree()
+		if n < 1 || n > len(t) {
+			return
+		}
+		i := t[n-1].at
+		s.pick(i)
 		if s.Audition && len(f) > 2 {
-			s.play(n-1, f[2])
+			s.play(i, f[2])
 		}
 	case "audition": // "audition <plugin>"
 		s.Audition = !s.Audition
@@ -201,6 +220,8 @@ func (s *service) command(c string) {
 type settings struct {
 	Audition bool     // play a sample when it is picked
 	Off      []string // stems that aren't wanted
+	// The column each list is sorted by, from 1; negative is the other way round.
+	ModelSort, PoolSort int
 }
 
 func (s *service) saveSettings() {
@@ -211,6 +232,29 @@ func (s *service) saveSettings() {
 func (s *service) loadSettings() {
 	b, _ := os.ReadFile(filepath.Join(s.modelDir(), "settings"))
 	json.Unmarshal(b, &s.settings)
+	if s.ModelSort == 0 {
+		s.ModelSort = 1
+	}
+	if s.PoolSort == 0 {
+		s.PoolSort = 1
+	}
+}
+
+// sortBy sorts by the header that was touched: 1 to 5 are the models' columns, 6 and 7 the samples'. Again turns it round.
+func (s *service) sortBy(n int) {
+	by := &s.ModelSort
+	if n > 5 {
+		by, n = &s.PoolSort, n-5
+	}
+	if n < 1 || by == &s.PoolSort && n > 2 {
+		return
+	}
+	if *by == n || *by == -n {
+		*by = -*by
+	} else {
+		*by = n
+	}
+	s.saveSettings()
 }
 
 func (s *service) off() map[string]bool {
@@ -386,6 +430,7 @@ func (s *service) finish(ctx context.Context, note string) {
 	defer s.mu.Unlock()
 	if err == nil && n == len(files) {
 		s.pending, s.focus = false, files[0].Name
+		delete(s.folded, s.name) // so they are seen
 		s.keepStems()
 		go s.readPool()
 		s.phase, s.status, s.detail, s.prog = "done", count(n, "stem")+" added to the pool", note, 1

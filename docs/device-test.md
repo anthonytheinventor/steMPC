@@ -26,6 +26,8 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 - [ ] Cancel half way: nothing is left behind
 - [ ] The progress and time left look right
 
+- [ ] Stems are under their sample; the arrow folds them; both lists sort by their headers, and stay so after a restart
+
 **Living with MPC**
 - [ ] Save the project with the plugin in it, load it again
 - [ ] Remove the plugin during a split: MPC stays fine

@@ -3,9 +3,11 @@ package main
 // The MODELS tab: what there is, what is on this MPC.
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -39,20 +41,45 @@ func (s *service) model() model { return s.byID(s.used) }
 // looked is the model whose details are on show.
 func (s *service) looked() model { return s.byID(s.look) }
 
-// listed starts with the first choices and everything that is installed. The rest comes with "more".
+// listed is the first choices and everything that is installed, or with "more" all of them, sorted.
 func (s *service) listed() (l []model) {
-	short := func(m model) bool { return m.installed(s.modelDir()) }
-	for _, want := range []func(model) bool{
-		func(m model) bool { return m.Top },
-		func(m model) bool { return !m.Top && short(m) },
-		func(m model) bool { return s.more && !m.Top && !short(m) },
-	} {
-		for _, m := range s.models {
-			if want(m) {
-				l = append(l, m)
-			}
+	for _, m := range s.models {
+		if s.more || m.Top || m.installed(s.modelDir()) {
+			l = append(l, m)
 		}
 	}
+	state := func(m model) int {
+		switch {
+		case !m.installed(s.modelDir()):
+			return 2
+		case m.ID == s.used:
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(l, func(a, b model) int {
+		by, c := s.ModelSort, 0
+		switch max(by, -by) {
+		case 2:
+			c = cmp.Compare(a.Size, b.Size)
+		case 3: // the most first
+			c = cmp.Compare(len(b.names()), len(a.names()))
+		case 4:
+			x, _ := a.terms()
+			y, _ := b.terms()
+			c = cmp.Compare(x, y)
+		case 5:
+			c = cmp.Compare(state(a), state(b))
+		}
+		name := cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		if by == -1 {
+			return -name
+		}
+		if by < 0 {
+			c = -c
+		}
+		return cmp.Or(c, name)
+	})
 	return
 }
 

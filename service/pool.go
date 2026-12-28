@@ -3,12 +3,15 @@ package main
 // The project's sample pool as the plugin lists it, and the files behind it.
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +24,7 @@ type poolSample struct {
 	frames int64
 	path   string
 	stem   string // what it is, if steMPC made it
+	from   string // and the file name of the sample it was made from
 }
 
 // parsePool reads the script's list: "<name in hex>,<frames>|...".
@@ -76,6 +80,80 @@ func (s *service) readPool() {
 		if s.phase == "ready" || s.phase == "error" {
 			s.settle()
 		}
+	}
+}
+
+// node is a row of the list: a sample, with the stems made from it under it.
+type node struct {
+	at    int // in s.pool
+	under bool
+	fold  int // 0 nothing under it, 1 closed, 2 open
+}
+
+// tree is the list as it is shown: sorted, stems under their sample, without what is folded away.
+func (s *service) tree() (l []node) {
+	order := make([]int, len(s.pool))
+	at := map[string]int{}
+	for i, p := range s.pool {
+		order[i] = i // s.pool is sorted by name
+		at[fileName(p.name)] = i
+	}
+	if s.PoolSort == 2 || s.PoolSort == -2 {
+		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(s.pool[a].frames, s.pool[b].frames) })
+	}
+	if s.PoolSort < 0 {
+		slices.Reverse(order)
+	}
+	under := map[int][]int{}
+	var tops []int
+	for _, i := range order {
+		if j, ok := at[s.pool[i].from]; ok && s.pool[i].from != "" && len(s.pool[j].name) < len(s.pool[i].name) {
+			under[j] = append(under[j], i)
+		} else {
+			tops = append(tops, i)
+		}
+	}
+	var all func(i int)
+	all = func(i int) { // stems of a stem come right after it, no further in
+		for _, k := range under[i] {
+			l = append(l, node{at: k, under: true})
+			all(k)
+		}
+	}
+	for _, i := range tops {
+		switch {
+		case under[i] == nil:
+			l = append(l, node{at: i})
+		case s.folded[s.pool[i].name]:
+			l = append(l, node{at: i, fold: 1})
+		default:
+			l = append(l, node{at: i, fold: 2})
+			all(i)
+		}
+	}
+	return
+}
+
+// fold opens or closes a sample of the list.
+func (s *service) fold(row int) {
+	if t := s.tree(); row >= 0 && row < len(t) && t[row].fold > 0 {
+		name := s.pool[t[row].at].name
+		if s.folded == nil {
+			s.folded = map[string]bool{}
+		}
+		s.folded[name] = !s.folded[name]
+	}
+}
+
+// length puts a sample's length into words. MPC counts at its own sample rate.
+func (p poolSample) length() string {
+	switch t := float64(p.frames) / engineRate; {
+	case p.frames == 0:
+		return ""
+	case t < 59.95:
+		return fmt.Sprintf("%.1f s", t)
+	default:
+		return fmt.Sprintf("%d:%02d", int(t+.5)/60, int(t+.5)%60)
 	}
 }
 
@@ -135,8 +213,8 @@ func (s *service) locate(p poolSample, found func(path string)) {
 // and the stem's. The newest file of a name and length counts.
 func markStems(l []poolSample, drives []string) {
 	type file struct {
-		path, stem string
-		at         time.Time
+		path, stem, from string
+		at               time.Time
 	}
 	stems := map[string][]file{}
 	for _, d := range drives {
@@ -152,7 +230,7 @@ func markStems(l []poolSample, drives []string) {
 			}
 			stem, ok := strings.CutPrefix(name, base+" ")
 			if ok {
-				stems[name] = append(stems[name], file{p, numbered.ReplaceAllString(stem, ""), st.ModTime()})
+				stems[name] = append(stems[name], file{p, numbered.ReplaceAllString(stem, ""), base, st.ModTime()})
 			}
 		}
 	}
@@ -163,7 +241,7 @@ func markStems(l []poolSample, drives []string) {
 				best = f
 			}
 		}
-		l[i].path, l[i].stem = best.path, best.stem
+		l[i].path, l[i].stem, l[i].from = best.path, best.stem, best.from
 	}
 }
 

@@ -893,6 +893,328 @@
    "max": 1.0,
    "default": 0.5,
    "automatable": false
+  },
+  {
+   "key": "sub_1",
+   "name": "Stem 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_1",
+   "name": "Length 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_1",
+   "name": "Arrow 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_1",
+   "name": "Fold 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_1",
+   "name": "Sorted 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_1",
+   "name": "Sort 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "sub_2",
+   "name": "Stem 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_2",
+   "name": "Length 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_2",
+   "name": "Arrow 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_2",
+   "name": "Fold 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_2",
+   "name": "Sorted 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_2",
+   "name": "Sort 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "sub_3",
+   "name": "Stem 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_3",
+   "name": "Length 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_3",
+   "name": "Arrow 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_3",
+   "name": "Fold 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_3",
+   "name": "Sorted 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_3",
+   "name": "Sort 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "sub_4",
+   "name": "Stem 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_4",
+   "name": "Length 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_4",
+   "name": "Arrow 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_4",
+   "name": "Fold 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_4",
+   "name": "Sorted 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_4",
+   "name": "Sort 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "sub_5",
+   "name": "Stem 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_5",
+   "name": "Length 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_5",
+   "name": "Arrow 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_5",
+   "name": "Fold 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_5",
+   "name": "Sorted 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_5",
+   "name": "Sort 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "sub_6",
+   "name": "Stem 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_6",
+   "name": "Length 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_6",
+   "name": "Arrow 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_6",
+   "name": "Fold 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_6",
+   "name": "Sorted 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_6",
+   "name": "Sort 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "sub_7",
+   "name": "Stem 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "len_7",
+   "name": "Length 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "fold_7",
+   "name": "Arrow 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pfold_7",
+   "name": "Fold 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "arrow_7",
+   "name": "Sorted 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "osort_7",
+   "name": "Sort 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
   }
  ]
 }

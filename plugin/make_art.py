@@ -65,3 +65,10 @@ for i in range(1, N):
     t = y + (H - T) * (i - 1) // (N - 2)
     d.rounded_rectangle((0, t, W - 1, t + T - 1), 4, fill="#8d91a3")
 im.save("bar.png")
+# The arrows: which way a list is sorted, and whether a sample's stems are shown. Drawn large, then made smaller.
+for name, size, color, shapes in (("arrow.png", 18, "#c7cce0", ("M4 15 12 7l8 8", "M4 9l8 8 8-8")), ("fold.png", 24, "#c7cce0", ("M9 5l7 7-7 7", "M5 9l7 7 7-7"))):
+    im = Image.new("RGBA", (size, size * 3), (0, 0, 0, 0))
+    for i, path in enumerate(shapes):
+        art = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>'
+        im.paste(Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=art)))), (0, size * (i + 1)))
+    im.save(name)
