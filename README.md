@@ -36,7 +36,7 @@ You need a Gen2 MPC on **MPC OS 3.11**.
 1. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, **External Plugin Support** and
    **Unverified Controller Scripts**. MPC saves its settings when it shuts down cleanly, so turn the MPC off with its power
    button and on again.
-2. Unzip `Superior-SteMPC-<version>-mpc-aarch64.zip`. Copy the folder `portable/jhirn - VST - Superior SteMPC` into `VST2 Plugins`
+2. Unzip `Superior-SteMPC-<version>-mpc-aarch64.zip`. Copy the folder `portable/Pragmatic Idealist - VST - Superior SteMPC` into `VST2 Plugins`
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
 3. Add **Superior SteMPC** to a plugin track.
 4. **Restart the MPC once more.** The plugin adds a small controller script the first time it opens, and MPC only loads scripts

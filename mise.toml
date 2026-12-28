@@ -44,7 +44,7 @@ description = "Draw the plugin's screen to tmp/page_*.png, one picture per state
 depends = ["build:plugin"]
 run = '''
 docker run --rm -e HOME=/tmp -v "$PWD":/w -v "$(tools/openmpc.sh)":/mv:ro -w /w mpc-vst-html-art \
-  python3 /mv/tools/studio.py preview "plugin/build/skin/jhirn - VST - Superior SteMPC/Plugin Skins" -o tmp/page_%d.png
+  python3 /mv/tools/studio.py preview "plugin/build/skin/Pragmatic Idealist - VST - Superior SteMPC/Plugin Skins" -o tmp/page_%d.png
 '''
 
 # ------------------------------------------------------------- test & lint ---
@@ -97,7 +97,7 @@ cp LICENSE dist/licenses/superior-stempc.txt
 cp build/engine/LICENSE dist/licenses/BSRoformer.cpp.txt
 cp build/ggml/LICENSE dist/licenses/ggml.txt
 cp build/stemmerd build/bs_roformer-cli plugin/build/aarch64/superior-stempc.so dist/
-python "$O/tools/release.py" --so dist/superior-stempc.so --skin "plugin/build/skin/jhirn - VST - Superior SteMPC" \
+python "$O/tools/release.py" --so dist/superior-stempc.so --skin "plugin/build/skin/Pragmatic Idealist - VST - Superior SteMPC" \
   --entry plugin/build/pluginlist-entry.xml --version "${VERSION%%-*}" --id superior-stempc --repo "$STEMMER_REPO" --license MIT \
   --extra dist/stemmerd:stemmerd --extra dist/bs_roformer-cli:bs_roformer-cli --extra dist/script:script --extra dist/licenses:licenses \
   --user-data models --min-os 3.11 \
