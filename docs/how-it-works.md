@@ -35,5 +35,6 @@ When the stems would clip, all of them are turned down by the same amount, so th
 | | |
 |---|---|
 | 15 s sample, 6 stems | 55 s |
-| Memory while splitting | about 750 MB |
-| Temperature at the end of a 15 s sample | 81 °C (the MPC slows itself down when hot, so long samples may take longer than estimated) |
+| 1 minute sample, 6 stems | 3.9 min |
+| Engine memory | about 750 MB for 15 s, 1 GB for 1 minute |
+| Highest temperature | 81 °C, for both |

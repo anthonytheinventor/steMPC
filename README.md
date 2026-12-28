@@ -16,7 +16,7 @@
 - Silent stems are left out.
 - See the progress and the time left, and cancel at any point.
 
-A 15-second sample takes about 55 seconds on a Live III. Every split takes the same time, however many stems you ask for.
+A 15-second sample takes about 55 seconds on a Live III, a one-minute sample about 4 minutes. Every split takes the same time, however many stems you ask for.
 
 ## Good to know
 
