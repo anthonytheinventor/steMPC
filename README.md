@@ -8,11 +8,12 @@
 
 - High quality stem separation based on leading open models
 - 2x faster than Stems Pro on a Live III
-- Six stem groups: bass, drums, vocals, guitar, piano and other
+- Support for up to 6 stem groups: bass, drums, vocals, guitar, piano and other
+  - (Roadmap) [Target specific instruments](docs/roadmap.md#single-instruments) with MVSep models
+  - (Roadmap) [Take drum loops apart](docs/roadmap.md#drum-splitting) into kick, snare, cymbals and more
 - More models for vocals, reverb and noise, right in the plugin
-- (Roadmap) [Target specific instruments](docs/roadmap.md#single-instruments) with MVSep models
-- (Roadmap) [Take drum loops apart](docs/roadmap.md#drum-splitting) into kick, snare, cymbals and more
-- Gen2 only for now, tested on the MPC Live III with MPC OS 3.11. Working to bring it to [Gen1](docs/gen1.md) devices: expect it to be slower, with the same quality
+- Gen2 only for now, tested on the MPC Live III with MPC OS 3.11
+  - Working to bring it to [Gen1](docs/gen1.md) devices. Expect it to be slower, with the same quality
 
 <table>
 <tr>
