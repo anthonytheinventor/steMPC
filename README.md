@@ -4,11 +4,12 @@
 
 ## But why?
 
-- Six stems instead of four
-- Higher quality, faster, and more versatile than the stock separation
-- Almost twice as fast as Stems PRO
+- High quality stem separation based on leading open models
+- 2x faster than Stems Pro on a Live III
+- Six stem groups: bass, drums, vocals, guitar, piano and other
 - More models for vocals, reverb and noise, right in the plugin
-- Stems land in your sample pool
+- (Roadmap) [Target specific instruments](docs/roadmap.md#single-instruments) with MVSep models
+- (Roadmap) [Take drum loops apart](docs/roadmap.md#drum-splitting) into kick, snare, cymbals and more
 - Gen2 only, tested on the MPC Live III with MPC OS 3.11
 
 <p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
@@ -36,8 +37,8 @@ Playback stops during a split. Some models are non-commercial or state no licens
 
 ## What's next
 
-- Single instruments, like sax or violin
-- Drums split into kick, snare, toms, hi-hat and cymbals
+- [Single instruments](docs/roadmap.md#single-instruments), like sax or violin
+- [Drums split](docs/roadmap.md#drum-splitting) into kick, snare, toms, hi-hat and cymbals
 - Stems on a new track with pads assigned
 - A 4-stem model with a clear license
 - Deeper splits of a stem

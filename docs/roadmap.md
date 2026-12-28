@@ -2,7 +2,8 @@
 
 **TL;DR:** Two things are next. One is pulling a single instrument out of a sample, such as a sax or a violin. It sounded good on a Mac and
 should run on the engine steMPC already has. The other is splitting a drum track into kick, snare, toms, hi-hat and cymbals, which sounded
-good enough to try but needs a second engine. Neither has run on an MPC yet. Nothing here has a date.
+good enough to try but needs a second engine. Neither is perfect: results are
+mixed and depend on the sample. Neither has run on an MPC yet, and nothing here has a date.
 
 ## Single instruments
 
@@ -15,6 +16,23 @@ violin, organ, electric guitar, congas and so on. We tried some on 20-second exc
   usable stems.
 - Harpsichord came out nearly silent on the Bach recording. There may not be one in it, so that one is untested.
 - The drum models in the set are weaker. See *Drum splitting* below.
+
+Expect mixed results. A model can miss its instrument, or let others through that sound like it, and how well it does depends on the sample.
+
+### What MVSep can target
+
+Some of these overlap, like strings and violin.
+
+| Group | Targets |
+|---|---|
+| Vocals | vocals, lead vocal, backing vocal |
+| Guitars and plucked | guitar, acoustic guitar, electric guitar, banjo, mandolin, ukulele, dobro, sitar, harp |
+| Bass | bass, double bass |
+| Keys | keys, piano, digital piano, organ, synth, harpsichord, accordion |
+| Strings | strings, bowed strings, violin, viola, cello |
+| Brass | brass, trumpet, trombone, French horn, tuba |
+| Winds | wind, woodwind, saxophone, flute, clarinet, oboe, bassoon, harmonica |
+| Drums and percussion | drums, kick, snare, toms, hi-hat, percussion, congas, tambourine, triangle, timpani, bells, glockenspiel, marimba, wind chimes |
 
 ### What it takes
 
@@ -42,7 +60,12 @@ DrumSep by aufr33 and jarredou, and with MVSep's single-drum models, on two 4-se
 - Neither loop had clear toms, so toms are still untested.
 - MVSep's drum models left the hi-hat almost silent and their toms partly repeated the kick.
 
-Two loops isn't much, so more drum tracks come first.
+Expect mixed results here too: parts of the kit bleed into each other, and similar sounds can land in the wrong stem. Two loops isn't much, so
+more drum tracks come first.
+
+### What DrumSep can target
+
+Kick, snare, toms, hi-hat and cymbals. Ride and crash share the cymbals stem.
 
 ### What it takes
 
