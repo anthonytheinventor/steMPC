@@ -1,9 +1,8 @@
 <h1 align="center">steMPC</h1>
 
-<p align="center"><i>pronounced STEM-P-C</i></p>
+<p align="center">(/ˌstɛm.piːˈsiː/)</p>
 
-<p align="center"><b>An advanced stem splitter that runs on your MPC.</b><br>
-Free and open source.</p>
+<p align="center"><b>An advanced stem splitter that runs on your MPC.</b></p>
 
 <p align="center"><b>v0.2.0</b> · <a href="https://open-mpc.github.io/#p-stempc"><b>Get it on Open MPC</b></a> · <a href="CHANGELOG.md">changelog</a> · <a href="docs/manual.md">manual</a></p>
 
