@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -319,7 +320,7 @@ func (s *service) finish(ctx context.Context, note string) {
 	s.mu.Lock()
 	files := s.stems
 	s.mu.Unlock()
-	n, _, err := s.ask(ctx, "add", files, 25*time.Second)
+	n, window, err := s.ask(ctx, "add", files, 25*time.Second)
 	if err == nil {
 		s.setLink(true)
 	} else if errors.Is(err, errNoScript) {
@@ -335,7 +336,10 @@ func (s *service) finish(ctx context.Context, note string) {
 	} else {
 		s.settle()
 		if err == nil {
-			s.detail = fmt.Sprintf("MPC took %d of %d. Close any open window and try again.", n, len(files))
+			s.detail = fmt.Sprintf("MPC took %d of %d. Press ADD TO POOL to try again.", n, len(files))
+			if b, _ := hex.DecodeString(window); len(b) > 0 {
+				s.detail = fmt.Sprintf("Close MPC's %s window, then press ADD TO POOL", b)
+			}
 		}
 	}
 	s.publish()

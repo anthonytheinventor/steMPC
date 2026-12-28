@@ -24,11 +24,19 @@ local function unhex(s)
 	end))
 end
 
-local function popupOpen() -- loading into the project under a popup can crash MPC
+-- To MPC an insert effect's own screen is a popup, and that is where steMPC is used from.
+local OURS = {
+	["No Popup"] = true,
+	["Insert Effect Parameter Edit"] = true,
+	["Insert Effects List"] = true,
+	["Track Edit"] = true,
+}
+
+local function popupOpen() -- the name of a window that may be busy with the project; loading waits for it to close
 	local ok, p = pcall(function()
 		return mpc.engineMode.CurrentPopup.value
 	end)
-	return ok and p ~= nil and p ~= "" and p ~= "No Popup"
+	return ok and p ~= nil and p ~= "" and not OURS[p] and tostring(p)
 end
 
 local function poolNames()
@@ -184,9 +192,11 @@ function dev.HandleTimer()
 	if job.kind == "list" then
 		return listPool()
 	end
-	if popupOpen() then
+	local window = popupOpen()
+	if window then
 		waited = waited + 1
 		if waited * TICK_MS > 15000 then
+			log("part " .. job.id .. ";" .. hex(window))
 			finish(job.added, "popup")
 		end
 		return

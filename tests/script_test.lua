@@ -152,6 +152,11 @@ put("c", { { "/x/d.wav", "D" } })
 popup = "Stuck"
 run()
 eq(answered(), "c;0;popup;end", "stuck popup")
+eq(parts("c")[1], hex("Stuck"), "and which one")
+popup = "Insert Effect Parameter Edit"
+put("c2", { { "/x/d2.wav", "D2" } })
+run()
+eq(answered(), "c2;1;ok;end", "steMPC's own screen is no obstacle")
 popup, failAdd = "No Popup", true
 put("d", { { "/x/e.wav", "E" } })
 run()
