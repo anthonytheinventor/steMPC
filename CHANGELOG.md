@@ -16,7 +16,7 @@ The first release. Tested on an MPC Live III with MPC OS 3.11 (build 20261129170
 - Percent done and time left, measured during the split.
 - Each stem can be switched on or off. Stems are listed under the sample they came
   from, and can be folded away.
-- 62 models in one list. Each with its size, stems, license and web page. Get, select and remove
+- A list of models to choose from, each with its size, stems, license and web page. Get, select and remove
   them, and see the disk space they take.
 - Both lists sort by a tap on a column's header.
 - Finished stems are added to the project's sample pool, and saved in `Samples/steMPC`.

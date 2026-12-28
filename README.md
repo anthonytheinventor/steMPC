@@ -15,14 +15,14 @@ freely available open source models.
 
 **You get up to 6 stems, not 4.** Guitar and piano come out on their own instead of being buried in "other".
 
-**You choose the model.** Native Stems gives you one. steMPC gives you 62 to experiment with. Try a few on the same
+**You choose the model.** Native Stems gives you one. steMPC gives you a whole list to experiment with. Try a few on the same
 sample, switch whenever you like, and keep the one that sounds best to you.
 
 | | Native Stems | steMPC |
 |---|---|---|
 | Stems | 4 | **up to 6**: drums, bass, vocals, guitar, piano, other |
 | The same 15 s sample on an MPC Live III | about 52 s | about 55 s |
-| Models to choose from | 1 | **62** |
+| Choice of models | | **yes, switch any time** |
 | Hear the stems before you use them | | **yes, in the plugin** |
 
 *Times are from one sample on one Live III. The sound quality is our verdict from listening.*
