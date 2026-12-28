@@ -1,7 +1,20 @@
-# Porting to Gen1: what we know
+# Gen1
 
-steMPC only runs on Gen2 MPCs. This is for anyone who wants to try Gen1: what we did, what worked, what didn't, and what nobody has tried.
-Times are from an MPC Live III. **Nothing here has run on a Gen1 MPC.**
+The 32-bit MPCs have an engine of their own, `engine-gen1/`. `./build-gen1.sh` builds it, `mise run release:gen1` packages it.
+
+- **Speed.** 38.5 s for a 4-second chunk on an MPC One+, 154 s for a 15-second sample with 6 stems: about 10.3 s of work for each second of audio.
+- **Memory.** 90 MB at most, however long the sample is. The engine reads and writes the audio as it goes.
+- **Models.** Only BS-RoFormer SW. The service has the engine turn the download into 8-bit weights (350 MB becomes 180 MB); `service/gen1.go` has the list.
+- **Sound.** On one 15-second clip, against the same arithmetic in full precision, the difference is 27 dB or more below the mix in bass and other, 34 or more in guitar,
+  40 or more in drums and vocals.
+- **How.** The weights and attention are 8-bit integers multiplied by hand-ordered NEON assembly for the Cortex-A17, everything else is 32-bit float. Each of the
+  four threads is pinned to a core of its own: the One+ keeps cores 2 and 3 free, so threads that don't ask never run there.
+- **Safety.** It stops when the processor reaches 90 °C (it was 55 °C after a split) or less than 200 MB of memory is free.
+- **Checks.** `./build-gen1.sh test` builds a self-check of the kernels, which runs under `qemu-arm` or on an MPC.
+
+The rest of this page was written before that, for anyone who wanted to try. Its times are from an MPC Live III.
+
+# What we knew before
 
 ## TL;DR
 
