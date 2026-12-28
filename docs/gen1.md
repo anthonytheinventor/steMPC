@@ -3,6 +3,13 @@
 steMPC only runs on Gen2 MPCs. This is for anyone who wants to try Gen1: what we did, what worked, what didn't, and what nobody has tried.
 Times are from an MPC Live III. **Nothing here has run on a Gen1 MPC.**
 
+## TL;DR
+
+- The engine builds for Gen1 unchanged and gives practically the same stems under emulation. Its speed on a real Gen1 MPC hasn't been measured here.
+- The code that made it fast on Gen2 can't run on Gen1's processor. The matrix math needs a new version for it.
+- An 8-bit model saves about 150 MB of memory with almost no change to the stems. Shorter chunks save memory too, but sound worse.
+- The GPU was slower than the CPU on Gen2, and Gen1's has no Vulkan driver.
+
 ## What we did, and what worked
 
 A 4-second chunk of audio went from 21.0 s to 13.4 s. A 15-second sample takes 54 s.
@@ -28,7 +35,7 @@ Gen1's Mali-T760 has no Vulkan driver in Mesa at all, only OpenGL ES 3.1 and Ope
 
 ## What changes on Gen1
 
-- **None of our fast code applies.** It needs 16-bit float maths and 32 vector registers. The Cortex-A17 has neither: 16 registers, 32-bit float only.
+- **None of our fast code applies.** It needs 16-bit float math and 32 vector registers. The Cortex-A17 has neither: 16 registers, 32-bit float only.
 - **About 2 GB of memory**, shared with MPC.
 - **The engine and the service build for it unchanged.** Under emulation on a Mac, one second of audio gave practically the same stems as the 64-bit build. That says
   nothing about speed.
