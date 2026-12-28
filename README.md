@@ -11,7 +11,7 @@
 ## Better stems than the MPC makes on its own, and faster
 
 - Six stems instead of four
-- To my ears on par with Logic Pro
+- Higher quality, faster, and more versatile than the stock separation
 - 15 seconds of audio in 31 seconds on a Live III. The built-in stems took about 52
 - More models for vocals, reverb and noise, right in the plugin
 - Stems land in your sample pool
