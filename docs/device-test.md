@@ -8,9 +8,9 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 - [ ] Before the second MPC restart the screen asks for one; afterwards that line is gone
 
 **Splitting**
-- [ ] Folders open, UP goes back, PREVIOUS and NEXT change pages, the picked sample is highlighted
-- [ ] 6 stems: files are in the Stems folder and **in the sample pool**, with the right names, and they play
-- [ ] POOL lists the project's samples; one picked there can be played and split
+- [ ] The list follows the pool: add a sample in MPC, load another project. PREVIOUS and NEXT change pages, the picked sample is highlighted
+- [ ] 6 stems: they are **in the sample pool** and the list, with the right names, and they play
+- [ ] Pick a sample that is only in a saved project, one from Samples, and one from an expansion (asks to save the project first)
 - [ ] PLAY and STOP PREVIEW: a sample before the split, each stem after it
 - [ ] Stems from a split before the restart go in with ADD TO POOL after it
 - [ ] 4 stems, vocal + music, and one "only" split

@@ -115,6 +115,25 @@ s.OnLoad()
 eq(timer, 500, "waiting for jobs")
 s.HandleTimer()
 eq(answered(), nil, "idle")
+local function changes()
+	local n = 0
+	for _, m in ipairs(said) do
+		n = n + (m == "stempc: pool changed" and 1 or 0)
+	end
+	return n
+end
+local before = changes()
+eq(before > 0, true, "says once what is there")
+for _ = 1, 8 do
+	s.HandleTimer()
+end
+eq(changes(), before, "nothing changed")
+pool["New"] = true
+for _ = 1, 4 do
+	s.HandleTimer()
+end
+eq(changes(), before + 1, "a new sample")
+pool["New"] = nil
 put("a", { { "/x/My Beat's Stems/é 1.wav", "My Beat Drums" }, { "/x/b.wav", "Kick" } })
 run()
 eq(answered(), "a;2;ok;end", "answer")
@@ -144,12 +163,12 @@ eq(answered(), "e;1;stop;end", "stopped")
 job("f;stop;end")
 s.HandleTimer()
 eq(stopped, 1, "already stopped")
-pool = { ["My Kick"] = true }
+pool, popup = { ["My Kick"] = true }, "Browser" -- listing is safe under a popup
 job("l;list;end")
 run()
 eq(answered(), "l;1;list;end", "a list")
 eq(table.concat(parts("l"), "/"), hex("My Kick") .. ",661500", "name and length")
-pool = { Odd = true }
+pool, popup = { Odd = true }, "No Popup"
 job("m;list;end")
 run()
 eq(parts("m")[1], hex("Odd") .. ",0", "a sample MPC can't describe")

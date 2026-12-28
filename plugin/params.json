@@ -16,17 +16,6 @@
    "automatable": false
   },
   {
-   "key": "source",
-   "name": "Source",
-   "options": [
-    "Pool",
-    "Files",
-    "Stems"
-   ],
-   "default": "Files",
-   "automatable": false
-  },
-  {
    "key": "phase",
    "name": "Phase",
    "options": [
@@ -208,13 +197,6 @@
    "name": "Row 8",
    "type": "readout",
    "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "up",
-   "name": "Up",
-   "type": "trigger",
-   "momentary": true,
    "automatable": false
   },
   {

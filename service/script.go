@@ -24,13 +24,18 @@ func jobFile(text string) string { return "return \"" + text + "\"\n" }
 
 var noJob = jobFile("0;end")
 
-// heard takes a line the script printed: "stempc: answer <id>;<n>;<note>;end", or before that "stempc: part <id>;<text>".
+// heard takes a line the script printed: "stempc: answer <id>;<n>;<note>;end", or before that "stempc: part <id>;<text>". Unasked, "stempc: pool"
+// says that the pool changed.
 func (s *service) heard(line string) {
 	kind, rest, _ := strings.Cut(strings.TrimPrefix(line, "stempc: "), " ")
 	f := strings.Split(strings.TrimSpace(rest), ";")
 	s.ear.Lock()
 	defer s.ear.Unlock()
 	switch {
+	case kind == "pool": // it changed; before a plugin was opened nobody needs to know
+		if s.listening.Load() {
+			go s.readPool()
+		}
 	case kind == "part" && len(f) == 2 && f[0] == s.job:
 		s.parts = append(s.parts, f[1])
 	case kind == "answer" && len(f) == 4 && f[0] == s.job && f[3] == "end":
@@ -122,86 +127,9 @@ func (s *service) checkLink() {
 	if want {
 		_, _, err := s.ask(context.Background(), "ping", nil, 2*time.Second)
 		s.setLink(err == nil)
-	}
-}
-
-// poolSample is a sample in the project. MPC tells its name and length, not where its file is; findFiles looks for that.
-type poolSample struct {
-	name   string
-	frames int64
-	path   string
-}
-
-// parsePool reads the script's list: "<name in hex>,<frames>|...".
-func parsePool(v string) (l []poolSample) {
-	for _, one := range strings.Split(v, "|") {
-		name, n, _ := strings.Cut(one, ",")
-		if b, err := hex.DecodeString(name); err == nil && len(b) > 0 {
-			frames, _ := strconv.ParseInt(n, 10, 64)
-			l = append(l, poolSample{name: string(b), frames: frames})
+		if err == nil {
+			s.readPool()
 		}
-	}
-	return
-}
-
-// is tells whether a file holds this sample: the right length, which MPC may count at its own sample rate.
-func (p poolSample) is(path string) bool {
-	w, err := wavHeader(path)
-	if err != nil || p.frames == 0 {
-		return false
-	}
-	return w.frames == p.frames || (w.frames*engineRate/int64(w.rate)-p.frames+2)/5 == 0
-}
-
-const driveTime = 15 * time.Second // a drive full of samples takes minutes to go through
-
-// findFiles looks for the samples' files by name and length: first in the given places, then on every drive. It stops
-// when all are found.
-func findFiles(l []poolSample, places, drives []string) {
-	want := map[string][]int{}
-	left := 0
-	for i, p := range l {
-		if p.path == "" && p.frames > 0 {
-			k := strings.ToLower(p.name)
-			want[k] = append(want[k], i)
-			left++
-		}
-	}
-	try := func(path string) {
-		x := filepath.Ext(path)
-		if e := strings.ToLower(x); e != ".wav" && e != ".wave" {
-			return
-		}
-		for _, i := range want[strings.ToLower(strings.TrimSuffix(filepath.Base(path), x))] {
-			if l[i].path == "" && l[i].is(path) {
-				l[i].path = path
-				left--
-			}
-		}
-	}
-	for _, d := range places {
-		es, _ := os.ReadDir(d)
-		for _, e := range es {
-			if !e.IsDir() && left > 0 {
-				try(filepath.Join(d, e.Name()))
-			}
-		}
-	}
-	for _, d := range drives {
-		end := time.Now().Add(driveTime)
-		filepath.WalkDir(d, func(p string, e os.DirEntry, err error) error {
-			switch {
-			case left == 0 || time.Now().After(end):
-				return filepath.SkipAll
-			case err != nil:
-				return nil
-			case e.IsDir() && p != d && strings.HasPrefix(e.Name(), "."):
-				return filepath.SkipDir
-			case !e.IsDir():
-				try(p)
-			}
-			return nil
-		})
 	}
 }
 

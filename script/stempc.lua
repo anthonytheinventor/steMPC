@@ -9,7 +9,10 @@ local FOLDER = "/MPC Documents/Devices/steMPC/"
 local IDLE_MS = 500
 local TICK_MS = 150 -- one sample per tick, so the screen never stalls for long
 
+local LOOK_EVERY = 4 -- idle ticks between looks at the pool
+
 local dir, job, doneId, waited = nil, nil, nil, 0
+local seen, idle = nil, 0
 
 local function log(msg)
 	print("stempc: " .. tostring(msg))
@@ -37,6 +40,24 @@ local function poolNames()
 		end
 	end
 	return names, ok
+end
+
+local function watchPool() -- tell the service when the project's samples change
+	idle = idle + 1
+	if idle % LOOK_EVERY ~= 1 then
+		return
+	end
+	local names, ok = {}, nil
+	ok = pcall(function()
+		for _, n in pairs(mpc.samples.GetSampleNames()) do
+			names[#names + 1] = tostring(n)
+		end
+	end)
+	local now = table.concat(names, "\n")
+	if ok and now ~= seen then
+		seen = now
+		log("pool changed")
+	end
 end
 
 local function answer(id, n, note)
@@ -133,7 +154,7 @@ local function stopPlayback()
 end
 
 function dev.OnLoad()
-	job, waited = nil, 0
+	job, waited, seen, idle = nil, 0, nil, 0
 	local old = readJob() -- left from before MPC started: not for this project
 	doneId = old and old.id
 	dev.timer.Start(IDLE_MS)
@@ -149,7 +170,7 @@ function dev.HandleTimer()
 	if not job then
 		local j = readJob()
 		if not j or j.id == doneId then
-			return
+			return watchPool()
 		end
 		job, waited = j, 0
 		if j.kind == "stop" then
@@ -160,15 +181,15 @@ function dev.HandleTimer()
 		dev.timer.Start(TICK_MS)
 		return
 	end
+	if job.kind == "list" then
+		return listPool()
+	end
 	if popupOpen() then
 		waited = waited + 1
 		if waited * TICK_MS > 15000 then
 			finish(job.added, "popup")
 		end
 		return
-	end
-	if job.kind == "list" then
-		return listPool()
 	end
 	local f = job.files[job.at]
 	if f then

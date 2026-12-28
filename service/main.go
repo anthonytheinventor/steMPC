@@ -29,7 +29,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &service{dir: filepath.Dir(exe), run: "/run/stempc", models: models, source: srcFiles, seen: time.Now()}
+	s := &service{dir: filepath.Dir(exe), run: "/run/stempc", models: models, seen: time.Now()}
 	if v := os.Getenv("STEMMER_RUN"); v != "" {
 		s.run = v
 	}
@@ -72,10 +72,9 @@ func main() {
 		log.Print("controller script: ", err)
 	}
 	go s.listen()
-	s.files.drives = drives
+	s.listening.Store(true)
+	s.drives = drives
 	s.loadStems()
-	last, _ := os.ReadFile(filepath.Join(s.dir, "last-folder"))
-	s.files.open(string(last))
 	s.settle()
 	s.publish()
 

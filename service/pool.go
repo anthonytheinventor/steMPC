@@ -1,0 +1,278 @@
+package main
+
+// The project's sample pool as the plugin lists it, and the files behind it.
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const rows = 8
+
+// poolSample is a sample in the project. MPC tells its name and length, not where its file is; findFile looks for that.
+type poolSample struct {
+	name   string
+	frames int64
+	path   string
+}
+
+// parsePool reads the script's list: "<name in hex>,<frames>|...".
+func parsePool(v string) (l []poolSample) {
+	for _, one := range strings.Split(v, "|") {
+		name, n, _ := strings.Cut(one, ",")
+		if b, err := hex.DecodeString(name); err == nil && len(b) > 0 {
+			frames, _ := strconv.ParseInt(n, 10, 64)
+			l = append(l, poolSample{name: string(b), frames: frames})
+		}
+	}
+	return
+}
+
+// is tells whether a file holds this sample: the right length, which MPC may count at its own sample rate.
+func (p poolSample) is(path string) bool {
+	w, err := wavHeader(path)
+	if err != nil || p.frames == 0 {
+		return false
+	}
+	return w.frames == p.frames || (w.frames*engineRate/int64(w.rate)-p.frames+2)/5 == 0
+}
+
+// readPool asks MPC what is in the project. The files are looked for later, one at a time, when a sample is picked.
+func (s *service) readPool() {
+	_, text, err := s.ask(context.Background(), "list", nil, 30*time.Second)
+	s.setLink(err == nil)
+	if err != nil {
+		return
+	}
+	l := parsePool(text)
+	sort.SliceStable(l, func(i, j int) bool { return natLess(strings.ToLower(l[i].name), strings.ToLower(l[j].name)) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.publish()
+	known := map[string]poolSample{}
+	for _, p := range s.pool {
+		known[p.name] = p
+	}
+	picked := false
+	for i, p := range l {
+		if k := known[p.name]; k.frames == p.frames {
+			l[i].path = k.path
+			picked = picked || p.name == s.name
+		}
+		if p.name == s.focus {
+			s.top, s.focus = i/rows*rows, ""
+		}
+	}
+	s.pool = l
+	if s.top >= len(l) {
+		s.top = 0
+	}
+	if !picked && s.sample != "" && s.cancel == nil { // another project
+		s.sample, s.name, s.preview = "", "", 0
+		if s.phase == "ready" || s.phase == "error" {
+			s.settle()
+		}
+	}
+}
+
+func (s *service) page(n int) {
+	if t := s.top + n*rows; t >= 0 && t < len(s.pool) {
+		s.top = t
+	}
+}
+
+// pick chooses the sample in a row of the list; s.mu is held.
+func (s *service) pick(row int) {
+	i := s.top + row
+	if row < 0 || row >= rows || i >= len(s.pool) {
+		return
+	}
+	p := s.pool[i]
+	s.sample, s.name, s.preview = "", p.name, 0
+	s.finding++
+	if p.path != "" && p.is(p.path) {
+		s.choose(p.path)
+		return
+	}
+	s.settle()
+	if s.phase == "ready" {
+		s.status = "Looking for its file"
+	}
+	places, id := []string{}, s.finding
+	for _, f := range s.stems {
+		places = append(places, filepath.Dir(f.Path))
+	}
+	go func() {
+		start := time.Now()
+		path := findFile(p, places, s.drives())
+		log.Printf("looked for a pool sample's file for %.1f s, found: %v", time.Since(start).Seconds(), path != "")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if id != s.finding || s.cancel != nil {
+			return // another one was picked
+		}
+		if path == "" {
+			s.name = ""
+			s.fail("No file found for "+p.name, "Save the project in MPC, then pick it again")
+		} else {
+			for i := range s.pool {
+				if s.pool[i].name == p.name {
+					s.pool[i].path = path
+				}
+			}
+			s.choose(path)
+		}
+		s.publish()
+	}()
+}
+
+func (s *service) choose(path string) {
+	w, err := wavHeader(path)
+	if err != nil {
+		s.name = ""
+		s.fail("Can't use this sample", err.Error())
+		return
+	}
+	s.sample, s.info = path, w
+	s.settle()
+}
+
+func (s *service) fail(status, detail string) {
+	if s.phase != "model" {
+		s.phase, s.status, s.detail = "error", status, detail
+	}
+}
+
+func drives() (d []string) {
+	if _, err := os.Stat("/nvme"); err == nil {
+		d = append(d, "/nvme")
+	}
+	m, _ := os.ReadDir("/media")
+	for _, e := range m {
+		p := filepath.Join("/media", e.Name())
+		if sub, err := os.ReadDir(p); err == nil && len(sub) > 0 {
+			d = append(d, p)
+		}
+	}
+	return
+}
+
+// Libraries of tens of thousands of files, and programs: not gone through. A sample from there has a file of its own once
+// the project is saved.
+var skipped = map[string]bool{"Expansions": true, "Synths": true, "VST2 Plugins": true, "Features": true, "Launchers": true, "System Volume Information": true}
+
+const driveTime = 10 * time.Second
+
+// findFile looks for a sample's file by name and length: in the given places, in each drive's Samples and MPC Documents
+// (saved projects) folders, then in the rest of the drives. It stops at the first match.
+func findFile(want poolSample, places, drives []string) (found string) {
+	if want.frames == 0 {
+		return ""
+	}
+	look := func(root string, skip map[string]bool) bool {
+		end := time.Now().Add(driveTime)
+		filepath.WalkDir(root, func(p string, e os.DirEntry, err error) error {
+			switch {
+			case time.Now().After(end):
+				return filepath.SkipAll
+			case err != nil:
+				return nil
+			case e.IsDir():
+				if p != root && (strings.HasPrefix(e.Name(), ".") || skip[e.Name()] && filepath.Dir(p) == root) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			x := filepath.Ext(p)
+			if l := strings.ToLower(x); (l == ".wav" || l == ".wave") && strings.EqualFold(strings.TrimSuffix(e.Name(), x), want.name) && want.is(p) {
+				found = p
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		return found != ""
+	}
+	for _, d := range places {
+		if look(d, nil) {
+			return
+		}
+	}
+	rest := map[string]bool{"Samples": true, "MPC Documents": true}
+	for k := range skipped {
+		rest[k] = true
+	}
+	for _, sub := range []string{"Samples", "MPC Documents"} {
+		for _, d := range drives {
+			if look(filepath.Join(d, sub), nil) {
+				return
+			}
+		}
+	}
+	for _, d := range drives {
+		if look(d, rest) {
+			return
+		}
+	}
+	return
+}
+
+// stemsFolder is where a sample's stems are saved: on its own drive, not beside it, since that may be a project's folder,
+// which belongs to MPC.
+func stemsFolder(sample string, drives []string) string {
+	for _, d := range drives {
+		if strings.HasPrefix(sample, d+"/") {
+			return filepath.Join(d, "Samples", "steMPC")
+		}
+	}
+	return filepath.Join(filepath.Dir(sample), "steMPC")
+}
+
+func (s *service) poolTitle() string {
+	switch {
+	case s.link < 0:
+		return "Restart MPC once to see the sample pool"
+	case s.link == 0:
+		return "Reading the sample pool"
+	case len(s.pool) == 0:
+		return "The sample pool is empty. Add a sample to the project first."
+	}
+	return fmt.Sprintf("Sample pool: %d", len(s.pool))
+}
+
+// natLess sorts "take 2" before "take 10".
+func natLess(a, b string) bool {
+	dig := func(c byte) bool { return c >= '0' && c <= '9' }
+	for a != "" && b != "" {
+		if dig(a[0]) && dig(b[0]) {
+			i, j := 0, 0
+			for i < len(a) && dig(a[i]) {
+				i++
+			}
+			for j < len(b) && dig(b[j]) {
+				j++
+			}
+			x, y := strings.TrimLeft(a[:i], "0"), strings.TrimLeft(b[:j], "0")
+			if len(x) != len(y) {
+				return len(x) < len(y)
+			}
+			if x != y {
+				return x < y
+			}
+			a, b = a[i:], b[j:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) < len(b)
+}

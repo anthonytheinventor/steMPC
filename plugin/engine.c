@@ -30,7 +30,7 @@ static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "page", "sample
 
 typedef struct {
     char text[T_COUNT][TXT], row[ROWS][TXT], playto[24];
-    int on[ROWS], phase, dl, source, preview;
+    int on[ROWS], phase, dl, preview;
     float progress, dlprogress;
 } view_t;
 
@@ -100,7 +100,6 @@ static void parse(char *b, view_t *v) {
         for (int i = 0; i < T_COUNT; i++) if (!strcmp(l, TEXTS[i])) put(v->text[i], e);
         if (!strcmp(l, "progress")) v->progress = strtof(e, NULL);
         else if (!strcmp(l, "dlprogress")) v->dlprogress = strtof(e, NULL);
-        else if (!strcmp(l, "source")) v->source = atoi(e);
         else if (!strcmp(l, "preview")) v->preview = atoi(e);
         else if (!strcmp(l, "playto")) snprintf(v->playto, sizeof v->playto, "%s", e);
         else if (!strcmp(l, "dl")) {
@@ -231,17 +230,6 @@ static void set_param(void *inst, const char *key, const char *val) {
         pthread_mutex_unlock(&s->mu);
         return;
     }
-    if (!strcmp(key, "source")) {
-        int n = atoi(val);
-        pthread_mutex_lock(&s->mu);
-        int same = n == s->v.source;
-        pthread_mutex_unlock(&s->mu);
-        if (!same || n == 0) { /* POOL again reads it again */
-            snprintf(c, sizeof c, "source %d", n);
-            send_cmd(s, c);
-        }
-        return;
-    }
     if (atof(val) < 0.5) return; /* the rest are taps */
     if (!strncmp(key, "row_", 4)) {
         snprintf(c, sizeof c, "row %d", atoi(key + 4));
@@ -253,7 +241,6 @@ static void set_param(void *inst, const char *key, const char *val) {
         atomic_store(&s->stop, 1);
         send_cmd(s, "stop");
     } else if (!strcmp(key, "addpool")) send_cmd(s, "pool");
-    else if (!strcmp(key, "up")) send_cmd(s, "up");
     else if (!strcmp(key, "prev")) send_cmd(s, "page -1");
     else if (!strcmp(key, "next")) send_cmd(s, "page 1");
     else if (!strcmp(key, "download")) send_cmd(s, "download");
@@ -276,14 +263,13 @@ static int get_param(void *inst, const char *key, char *b, int n) {
     else if (!strcmp(key, "phase")) r = snprintf(b, n, "%d", v->phase);
     else if (!strcmp(key, "progress")) r = snprintf(b, n, "%.4f", v->progress);
     else if (!strcmp(key, "dlprogress")) r = snprintf(b, n, "%.4f", v->dlprogress);
-    else if (!strcmp(key, "source")) r = snprintf(b, n, "%d", v->source);
     else if (!strcmp(key, "dl")) r = snprintf(b, n, "%d", v->dl);
     else if (!strcmp(key, "playing")) r = snprintf(b, n, "%d", atomic_load(&s->playing));
     else if (!strncmp(key, "row_", 4) && key[4] >= '1' && key[4] < '1' + ROWS) {
         int i = key[4] - '1';
         if (!key[5]) t = v->row[i];
         else if (!strcmp(key + 5, "_on")) r = snprintf(b, n, "%d", v->on[i]);
-    } else if (!strcmp(key, "up") || !strcmp(key, "prev") || !strcmp(key, "next") || !strcmp(key, "start") || !strcmp(key, "cancel") ||
+    } else if (!strcmp(key, "prev") || !strcmp(key, "next") || !strcmp(key, "start") || !strcmp(key, "cancel") ||
                !strcmp(key, "download") || !strcmp(key, "play") || !strcmp(key, "halt") || !strcmp(key, "addpool")) r = snprintf(b, n, "0");
     else for (int i = 0; i < T_COUNT; i++) if (!strcmp(key, TEXTS[i])) t = v->text[i];
     if (t) r = snprintf(b, n, "%s", *t ? t : " ");

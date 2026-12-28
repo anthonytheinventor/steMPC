@@ -10,10 +10,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 ### Added
 
 - An insert effect with two tabs: SPLIT (pick, preview, split, cancel) and MODELS (download).
-- Samples from the project's pool or from any drive. Preview them, and the finished stems.
+- Works on the project's sample pool: pick a sample, get its stems back there. Preview any of them.
 - Percent done and time left, measured during the split.
 - Splits: 6 stems, 4 stems, vocal and music, or just the drums, bass or vocals.
-- Finished stems are saved beside the sample and added to the project's sample pool.
+- Finished stems are added to the project's sample pool, and saved in `Samples/steMPC`.
 - ADD TO POOL for stems made before MPC was restarted.
 
 ### Known limits

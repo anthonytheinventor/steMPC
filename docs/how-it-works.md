@@ -4,7 +4,7 @@
  MPC app                                  outside MPC
 ┌──────────────────────────┐   commands   ┌──────────────────────┐        ┌─────────────────┐
 │ plugin (screen, preview) │ ───────────► │ stemmerd (service)   │ ─────► │ bs_roformer-cli │
-│                          │ ◄─────────── │ download, browse,    │ ◄───── │ (the engine)    │
+│                          │ ◄─────────── │ download, find files,│ ◄───── │ (the engine)    │
 │                          │    state     │ mix, save            │  WAVs  └─────────────────┘
 │ controller script (Lua)  │ ◄─────────── │                      │
 │ adds to the sample pool  │ ───────────► │                      │
@@ -24,8 +24,10 @@ ports only while it starts, so ours names no port. Twice a second it looks at `p
 scripts no file functions, so a job is a line of Lua for `loadfile`, and the script answers by printing, which ends up in the system log
 where the service reads it. The service asks it four things: *are you there*, *list the pool*, *stop playback*, and *add these files*.
 
-**Pool samples.** MPC tells a sample's name and length, not where its file is. The service looks for a WAV with that name and exactly
-that length: in the folder being browsed, beside the last stems, then on each drive for at most 15 seconds.
+**Pool samples.** The script says when the project's samples change, and the service then asks for the list. MPC tells a sample's name and
+length, not where its file is. When one is picked, the service looks for a WAV with that name and exactly that length: beside the last
+stems, in each drive's `Samples` and `MPC Documents`, then in the rest of the drives except the big libraries (`Expansions` alone can hold
+40,000 files). Stems go to `Samples/steMPC` on the sample's drive, not beside it: that may be a project's folder, which MPC manages.
 
 **Progress.** The engine reports once per chunk. The time left comes from how long this run's chunks took on this MPC, so none is
 shown before the first chunk is done.

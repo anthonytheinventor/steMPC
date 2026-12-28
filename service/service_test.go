@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -100,31 +101,38 @@ func TestChunks(t *testing.T) {
 	}
 }
 
-func TestBrowser(t *testing.T) {
+func TestFindFile(t *testing.T) {
 	d := t.TempDir()
-	for _, n := range []string{"take 10.wav", "take 2.WAV", "notes.txt", ".hidden.wav"} {
-		os.WriteFile(filepath.Join(d, n), nil, 0644)
+	put := func(frames int, p ...string) string {
+		f := filepath.Join(append([]string{d}, p...)...)
+		os.MkdirAll(filepath.Dir(f), 0755)
+		x := make([]float32, frames)
+		if err := writeWav(f, x, x, false, 1); err != nil {
+			t.Fatal(err)
+		}
+		return f
 	}
-	os.Mkdir(filepath.Join(d, "zz"), 0755)
-	b := browser{drives: func() []string { return []string{d} }}
-	b.open("")
-	b.pick(0)
-	if b.row(0) != "zz  >" || b.row(1) != "take 2" || b.row(2) != "take 10" || b.row(3) != "" {
-		t.Fatal(b.list)
+	put(50, "a", "Samples", "Kick.wav") // another kick
+	put(100, "a", "Expansions", "Kick.wav")
+	project := put(100, "b", "MPC Documents", "Projects", "X_[ProjectData]", "KICK.WAV")
+	put(100, "a", "Packs", "Kick.wav")
+	pack := put(100, "b", "Packs", "deep", "Snare.wav")
+	put(100, "a", "Expansions", "Hat.wav")
+	drives := []string{filepath.Join(d, "a"), filepath.Join(d, "b"), filepath.Join(d, "gone")}
+	for _, c := range []struct {
+		name   string
+		frames int64
+		want   string
+	}{{"Kick", 100, project}, {"Snare", 100, pack}, {"Hat", 100, ""}, {"Kick", 70, ""}, {"Kick", 0, ""}} {
+		if got := findFile(poolSample{name: c.name, frames: c.frames}, nil, drives); got != c.want {
+			t.Error(c, got)
+		}
 	}
-	if p := b.pick(1); p != filepath.Join(d, "take 2.WAV") {
-		t.Fatal(p)
+	if got := stemsFolder(project, drives); got != filepath.Join(d, "b", "Samples", "steMPC") {
+		t.Error(got)
 	}
-	b.pick(0)
-	b.up()
-	b.up()
-	if b.path != "" {
-		t.Fatal(b.path)
-	}
-	b.up()
-	b.open("/gone")
-	if b.path != "" {
-		t.Fatal("a missing folder should show the drives")
+	if !natLess("take 2", "take 10") || natLess("take 10", "take 2") {
+		t.Error("order")
 	}
 }
 
@@ -212,9 +220,9 @@ func newTestService(t *testing.T) (*service, string) {
 	if err := writeWav(filepath.Join(music, "My Beat.wav"), x, x, false, 1); err != nil {
 		t.Fatal(err)
 	}
-	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), models: []model{m}, source: srcFiles, seen: time.Now()}
-	s.files.drives = func() []string { return []string{music} }
-	s.files.open(music)
+	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), models: []model{m}, link: 1, seen: time.Now()}
+	s.drives = func() []string { return []string{music} }
+	s.pool = []poolSample{{"My Beat", 48000, filepath.Join(music, "My Beat.wav")}}
 	s.settle()
 	return s, music
 }
@@ -240,12 +248,21 @@ func jobParts(b []byte) []string {
 
 // scriptStandIn answers every job as MPC's script would.
 func scriptStandIn(ctx context.Context, s *service) {
+	pool := []string{hex.EncodeToString([]byte("My Beat")) + ",48000"}
 	last := ""
 	for ctx.Err() == nil {
 		b, _ := os.ReadFile(filepath.Join(s.script, "pool-job"))
 		f := jobParts(b)
 		if len(f) >= 3 && f[0] != last && f[len(f)-1] == "end" {
 			last = f[0]
+			if f[1] == "add" {
+				for _, x := range f[2 : len(f)-1] {
+					_, name, _ := strings.Cut(x, ":")
+					pool = append(pool, name+",44100")
+				}
+			} else if f[1] == "list" {
+				s.heard("stempc: part " + f[0] + ";" + strings.Join(pool, "|"))
+			}
 			s.heard("stempc: answer " + f[0] + ";" + strconv.Itoa(max(1, len(f)-3)) + ";ok;end")
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -265,14 +282,26 @@ func TestWholeSplit(t *testing.T) {
 		t.Fatal(s.status, s.detail, s.link)
 	}
 	for _, n := range []string{"Drums", "Bass", "Vocals", "Other"} {
-		w, err := wavHeader(filepath.Join(music, "My Beat Stems", "My Beat "+n+".wav"))
+		w, err := wavHeader(filepath.Join(music, "Samples", "steMPC", "My Beat", "My Beat "+n+".wav"))
 		if err != nil || w.bits != 24 || w.channels != 2 || w.rate != engineRate {
 			t.Error(n, w, err)
 		}
 	}
+	for i := 0; i < 100; i++ { // the stems show up in the list
+		s.mu.Lock()
+		n := len(s.pool)
+		s.mu.Unlock()
+		if n == 5 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(s.pool) != 5 || s.name != "My Beat" {
+		t.Fatal(s.pool, s.name)
+	}
 	s.command("start") // again: a second folder, the first one stays
 	s.waitPhase(t, "done")
-	if _, err := os.Stat(filepath.Join(music, "My Beat Stems 2")); err != nil {
+	if _, err := os.Stat(filepath.Join(music, "Samples", "steMPC", "My Beat 2", "My Beat Drums 2.wav")); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(s.dir, "work-*")); len(left) != 0 {
@@ -307,6 +336,7 @@ func TestCancel(t *testing.T) {
 
 func TestLinkAndPending(t *testing.T) {
 	s, music := newTestService(t)
+	s.link = 0
 	s.checkLink()
 	if s.link != -1 || !strings.Contains(s.detail, "Restart MPC") {
 		t.Fatal(s.detail)
@@ -326,8 +356,8 @@ func TestLinkAndPending(t *testing.T) {
 	go scriptStandIn(ctx, s)
 	s.command("pool")
 	s.waitPhase(t, "done")
-	if s.status != "1 stems added to the pool" || s.source != srcStems || s.link != 1 {
-		t.Fatal(s.status, s.source, s.link)
+	if s.status != "1 stems added to the pool" || s.link != 1 {
+		t.Fatal(s.status, s.link)
 	}
 	s.loadStems()
 	if s.pending {
@@ -339,38 +369,72 @@ func TestPoolList(t *testing.T) {
 	s, music := newTestService(t)
 	h := func(v string) string { return hex.EncodeToString([]byte(v)) }
 	file := filepath.Join(music, "My Beat.wav")
-	w, _ := wavHeader(file)
-	os.Mkdir(filepath.Join(music, "x"), 0755) // the right name, the wrong length
-	os.WriteFile(filepath.Join(music, "x", "Loop 10.wav"), []byte("no wav"), 0644)
-	s.files.open("")
-	go func() {
-		for i := 0; i < 200; i++ {
-			b, _ := os.ReadFile(filepath.Join(s.script, "pool-job"))
-			if f := jobParts(b); len(f) == 3 && f[1] == "list" {
-				s.heard("stempc: part other;" + h("Not ours") + ",5")
-				s.heard("stempc: part " + f[0] + ";" + h("Loop 10") + ",4410")
-				s.heard("stempc: part " + f[0] + ";" + h("my beat") + "," + strconv.FormatInt(w.frames, 10))
-				s.heard("stempc: answer " + f[0] + ";2;list;end")
+	pool := func(names ...string) { // MPC answers one "list" with these, all one second long
+		go func() {
+			for i := 0; i < 300; i++ {
+				b, _ := os.ReadFile(filepath.Join(s.script, "pool-job"))
+				if f := jobParts(b); len(f) == 3 && f[1] == "list" {
+					s.heard("stempc: part other;" + h("Not ours") + ",5")
+					for _, n := range names {
+						s.heard("stempc: part " + f[0] + ";" + h(n) + ",48000")
+					}
+					s.heard("stempc: answer " + f[0] + ";" + strconv.Itoa(len(names)) + ";list;end")
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		s.readPool()
+	}
+	s.pool = nil
+	pool("Loop 10", "my beat", "Loop 2")
+	if len(s.pool) != 3 || s.pool[0].name != "Loop 2" || s.pool[2].name != "my beat" {
+		t.Fatal(s.pool)
+	}
+	wait := func(phase string) {
+		t.Helper()
+		for i := 0; i < 300; i++ {
+			s.mu.Lock()
+			done := s.phase == phase && s.status != "Looking for its file"
+			s.mu.Unlock()
+			if done {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-	}()
-	s.source = srcPool
-	s.readPool()
-	if len(s.pool) != 2 || s.pool[1].name != "my beat" || s.other.row(0) != "Loop 10" {
-		t.Fatal(s.pool, s.other.list)
-	}
-	s.command("row 2")
-	if s.sample != file || s.name != "my beat" || s.phase != "ready" {
-		t.Fatal(s.sample, s.name, s.phase, s.detail)
+		t.Fatal(phase, s.phase, s.status, s.detail)
 	}
 	s.command("row 1") // no such file
-	if s.phase != "error" || s.sample != file {
-		t.Fatal(s.phase, s.sample)
+	wait("error")
+	if s.sample != "" || !strings.Contains(s.detail, "Save the project") {
+		t.Fatal(s.sample, s.detail)
 	}
-	if l := parsePool("-"); len(l) != 0 {
-		t.Fatal(l)
+	s.command("row 3")
+	wait("ready")
+	if s.sample != file || s.name != "my beat" || s.pool[2].path != file {
+		t.Fatal(s.sample, s.name, s.pool)
+	}
+	pool("my beat", "One more") // still there: stays picked
+	if s.sample != file || s.pool[0].path != file {
+		t.Fatal(s.sample, s.pool)
+	}
+	many := []string{}
+	for i := 0; i < 20; i++ {
+		many = append(many, fmt.Sprintf("S%d", i))
+	}
+	s.focus = "S17"
+	pool(many...) // another project, and a page to turn to
+	if s.sample != "" || s.name != "" || s.top != 16 {
+		t.Fatal(s.sample, s.name, s.top)
+	}
+	s.command("page 1")
+	s.command("page -1")
+	if s.top != 8 {
+		t.Fatal(s.top)
+	}
+	pool()
+	if s.top != 0 || !strings.Contains(s.poolTitle(), "empty") {
+		t.Fatal(s.top, s.poolTitle())
 	}
 }
 

@@ -8,67 +8,55 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// what the list shows
-const (
-	srcPool = iota
-	srcFiles
-	srcStems
-)
-
 type service struct {
-	mu       sync.Mutex
-	dir, run string
-	script   string // the controller script's folder in MPC's Devices folder
-	models   []model
-	mi       int // the chosen model
-	files    browser
-	other    browser // the pool or the stems: a flat list
-	source   int
-	pool     []poolSample
-	stems    []made // of the last split; kept across restarts
-	pending  bool   // they are not in the pool yet
-	phase    string // model, ready, work, done, saved, error
-	status   string
-	detail   string
-	prog     float64
-	dl       string // none, busy, installed
-	dlText   string
-	dlProg   float64
-	sample   string // the picked file
-	name     string // what to call it
-	info     wavInfo
-	split    int
-	cancel   context.CancelFunc
-	preview  int // number of the last preview, for playTo; 0 = stopped
-	previews int
-	playTo   string
-	seen     time.Time
-	last     string
-	jobs     int
-	asking   sync.Mutex // one job for the script at a time
-	ear      sync.Mutex // for the next three: the job being asked, and what came back
-	job      string
-	answer   chan int
-	parts    []string
-	looking  bool // for the pool samples' files
-	link     int  // is the controller script there: 0 not known yet, 1 yes, -1 no
+	mu        sync.Mutex
+	dir, run  string
+	script    string // the controller script's folder in MPC's Devices folder
+	models    []model
+	mi        int // the chosen model
+	pool      []poolSample
+	top       int    // the list's first row
+	focus     string // turn to this sample's page when it shows up
+	finding   int    // number of the last search for a file
+	drives    func() []string
+	stems     []made // of the last split; kept across restarts
+	pending   bool   // they are not in the pool yet
+	phase     string // model, ready, work, done, saved, error
+	status    string
+	detail    string
+	prog      float64
+	dl        string // none, busy, installed
+	dlText    string
+	dlProg    float64
+	sample    string // the picked sample's file
+	name      string // and its name in the pool
+	info      wavInfo
+	split     int
+	cancel    context.CancelFunc
+	preview   int // number of the last preview, for playTo; 0 = stopped
+	previews  int
+	playTo    string
+	seen      time.Time
+	last      string
+	jobs      int
+	asking    sync.Mutex // one job for the script at a time
+	ear       sync.Mutex // for the next three: the job being asked, and what came back
+	job       string
+	answer    chan int
+	parts     []string
+	listening atomic.Bool
+	link      int // is the controller script there: 0 not known yet, 1 yes, -1 no
 }
 
 func (s *service) model() model     { return s.models[s.mi] }
 func (s *service) modelDir() string { return filepath.Join(s.dir, "models") }
-func (s *service) list() *browser {
-	if s.source == srcFiles {
-		return &s.files
-	}
-	return &s.other
-}
 
 // settle sets the phase for when nothing is going on.
 func (s *service) settle() {
@@ -103,7 +91,6 @@ func (s *service) publish() {
 	put("status", s.status)
 	put("detail", s.detail)
 	put("progress", fmt.Sprintf("%.3f", s.prog))
-	put("source", strconv.Itoa(s.source))
 	put("dl", s.dl)
 	put("dltext", s.dlText)
 	put("dlprogress", fmt.Sprintf("%.3f", s.dlProg))
@@ -114,9 +101,8 @@ func (s *service) publish() {
 	put("mabout", m.About)
 	put("msize", fmt.Sprintf("%d MB download", m.Size/1000000))
 	put("mlicence", "Licence: "+m.Licence)
-	b := s.list()
-	put("path", s.title())
-	put("page", fmt.Sprintf("%d / %d", b.top/rows+1, max(1, (len(b.list)+rows-1)/rows)))
+	put("path", s.poolTitle())
+	put("page", fmt.Sprintf("%d / %d", s.top/rows+1, max(1, (len(s.pool)+rows-1)/rows)))
 	name, about := "Nothing picked", ""
 	if s.sample != "" {
 		name = s.name
@@ -125,11 +111,14 @@ func (s *service) publish() {
 	put("sample", name)
 	put("about", about)
 	for i := 0; i < rows; i++ {
-		put(fmt.Sprintf("row%d", i+1), b.row(i))
-		on := "0"
-		if s.sample != "" && s.fileAt(b.top+i) == s.sample {
-			on = "1"
+		row, on := "", "0"
+		if j := s.top + i; j < len(s.pool) {
+			row = s.pool[j].name
+			if row == s.name {
+				on = "1"
+			}
 		}
+		put(fmt.Sprintf("row%d", i+1), row)
 		put(fmt.Sprintf("row%d_on", i+1), on)
 	}
 	if o.String() == s.last {
@@ -138,150 +127,6 @@ func (s *service) publish() {
 	s.last = o.String()
 	if err := writeAtomic(filepath.Join(s.run, "state"), s.last); err != nil {
 		log.Print(err)
-	}
-}
-
-func (s *service) title() string {
-	switch s.source {
-	case srcPool:
-		switch {
-		case s.link < 0:
-			return "Restart MPC once to see the pool"
-		case s.link == 0:
-			return "Reading the pool"
-		}
-		return fmt.Sprintf("Sample pool: %d", len(s.pool))
-	case srcStems:
-		if len(s.stems) == 0 {
-			return "No stems yet"
-		}
-		return filepath.Base(filepath.Dir(s.stems[0].Path))
-	}
-	return s.files.title()
-}
-
-// fileAt is the file behind an entry of the list, "" for folders and past the end.
-func (s *service) fileAt(i int) string {
-	b := s.list()
-	if i < 0 || i >= len(b.list) || b.list[i].dir {
-		return ""
-	}
-	switch s.source {
-	case srcPool:
-		return s.pool[i].path
-	case srcStems:
-		return s.stems[i].Path
-	}
-	return filepath.Join(b.path, b.list[i].name)
-}
-
-// show the pool or the stems in the list; s.mu is held.
-func (s *service) fill() {
-	s.other.list, s.other.path = nil, "-"
-	if s.source == srcPool {
-		for _, p := range s.pool {
-			s.other.list = append(s.other.list, entry{p.name, false})
-		}
-	} else {
-		for _, f := range s.stems {
-			s.other.list = append(s.other.list, entry{f.Name, false})
-		}
-	}
-	if s.other.top >= len(s.other.list) {
-		s.other.top = 0
-	}
-}
-
-func (s *service) setSource(n int) {
-	if n < srcPool || n > srcStems {
-		return
-	}
-	if n != s.source {
-		s.other.top = 0
-	}
-	s.source = n
-	s.fill()
-	if n == srcPool {
-		go s.readPool()
-	}
-}
-
-func (s *service) readPool() {
-	_, text, err := s.ask(context.Background(), "list", nil, 8*time.Second)
-	s.setLink(err == nil)
-	if err != nil {
-		return
-	}
-	l := parsePool(text)
-	sort.SliceStable(l, func(i, j int) bool { return natLess(strings.ToLower(l[i].name), strings.ToLower(l[j].name)) })
-	show := func(l []poolSample, looking bool) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.pool, s.looking = append([]poolSample(nil), l...), looking
-		if s.source == srcPool {
-			s.fill()
-		}
-		s.publish()
-	}
-	s.mu.Lock()
-	for i := range l { // known from the last time
-		for _, p := range s.pool {
-			if p.name == l[i].name && p.frames == l[i].frames && p.path != "" && l[i].is(p.path) {
-				l[i].path = p.path
-			}
-		}
-	}
-	places := []string{s.files.path}
-	for _, f := range s.stems {
-		if d := filepath.Dir(f.Path); d != places[len(places)-1] {
-			places = append(places, d, filepath.Dir(d))
-		}
-	}
-	all := s.files.drives
-	s.mu.Unlock()
-	show(l, true)
-	start := time.Now()
-	findFiles(l, places, all())
-	n := 0
-	for _, p := range l {
-		if p.path != "" {
-			n++
-		}
-	}
-	log.Printf("pool: %d samples, files found for %d in %.1f s", len(l), n, time.Since(start).Seconds())
-	show(l, false)
-}
-
-func (s *service) pick(row int) {
-	b := s.list()
-	i := b.top + row
-	if row < 0 || row >= rows || i >= len(b.list) {
-		return
-	}
-	name := b.list[i].name
-	p := ""
-	if s.source == srcFiles {
-		p = b.pick(row) // opens a folder
-		writeAtomic(filepath.Join(s.dir, "last-folder"), b.path)
-		if p == "" {
-			return
-		}
-		name = strings.TrimSuffix(name, filepath.Ext(name))
-	} else if p = s.fileAt(i); p == "" {
-		s.phase, s.status, s.detail = "error", "No file found for "+name, "Save the project, press POOL and try again. Or use FILES."
-		if s.looking {
-			s.status, s.detail = "Still looking for its file", "Try again in a few seconds"
-		}
-		return
-	}
-	w, err := wavHeader(p)
-	if err != nil {
-		s.phase, s.status, s.detail = "error", "Can't use this sample", err.Error()
-		return
-	}
-	s.sample, s.name, s.info, s.preview = p, name, w, 0
-	if s.phase != "done" && s.phase != "saved" || s.source != srcStems {
-		s.settle()
 	}
 }
 
@@ -300,16 +145,8 @@ func (s *service) command(c string) {
 		n, _ = strconv.Atoi(arg)
 	}
 	switch f[0] {
-	case "source":
-		s.setSource(n)
-		return
-	case "up":
-		if s.source == srcFiles {
-			s.files.up()
-		}
-		return
 	case "page":
-		s.list().page(n)
+		s.page(n)
 		return
 	case "stop":
 		s.preview = 0
@@ -444,13 +281,17 @@ func (s *service) doDownload(ctx context.Context) error {
 func (s *service) doSplit(ctx context.Context) error {
 	s.mu.Lock()
 	src, name, sp, m := s.sample, s.name, splits[s.split], s.model()
+	taken := map[string]bool{}
+	for _, p := range s.pool {
+		taken[p.name] = true
+	}
 	s.mu.Unlock()
 	n, _, err := s.ask(ctx, "stop", nil, 4*time.Second)
 	if err == nil && n == 0 {
 		return errors.New("stop playback first")
 	} // no answer: go on, the stems are still saved
 	s.setLink(err == nil)
-	files, silent, err := separate(ctx, s.dir, m, sp, src, name, func(p float64, left time.Duration, what string) {
+	files, silent, err := separate(ctx, s.dir, m, sp, src, stemsFolder(src, s.drives()), name, taken, func(p float64, left time.Duration, what string) {
 		detail := ""
 		if left > 0 {
 			detail = human(left) + " left"
@@ -472,7 +313,7 @@ func (s *service) doSplit(ctx context.Context) error {
 	return nil
 }
 
-// finish puts the last stems into the pool and shows them.
+// finish puts the last stems into the pool.
 func (s *service) finish(ctx context.Context, note string) {
 	s.show("work", "Adding to the sample pool", "", 0.99)
 	s.mu.Lock()
@@ -486,12 +327,10 @@ func (s *service) finish(ctx context.Context, note string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.source = srcStems
-	s.fill()
-	s.files.reload()
 	if err == nil && n == len(files) {
-		s.pending = false
+		s.pending, s.focus = false, files[0].Name
 		s.keepStems()
+		go s.readPool()
 		s.phase, s.status, s.detail, s.prog = "done", fmt.Sprintf("%d stems added to the pool", n), note, 1
 	} else {
 		s.settle()

@@ -26,11 +26,11 @@ bass, vocals with less of the band left behind. And you wait about as long for i
 ## What you get
 
 - **Six ways to split.** 6 stems, 4 stems, vocal + music, or just the drums, the bass or the vocals.
-- **Start from anything.** Pick a sample from the project's pool or browse any drive.
-- **Listen first, listen after.** Preview a sample before you split it and every stem when it's done.
+- **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
+- **Listen first, listen after.** Preview a sample before you split it, and every stem when it's done.
 - **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
 - **Always know where you are.** Percent done and time left, measured on your MPC as it works. Cancel whenever you like.
-- **Yours to keep.** 24-bit WAVs are saved in a Stems folder too. Your original is never changed.
+- **Yours to keep.** The stems are 24-bit WAVs, also kept in `Samples/steMPC` on the sample's drive. Your original is never changed.
 - **Private.** Your samples never leave the MPC.
 
 ## Install
@@ -53,8 +53,9 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 
 ## Use
 
-Pick a sample under **POOL** or **FILES**, choose a split, press **SPLIT**. When it's done, **STEMS** lists the results: tap one
-and press **PLAY**.
+1. Load a sample into your project, the way you always do. It shows up in steMPC's list.
+2. Pick it, choose a split, press **SPLIT**.
+3. The stems appear in the pool, and in the list. Tap one and press **PLAY**, or go straight to your pads.
 
 ## Good to know
 
@@ -70,7 +71,7 @@ and press **PLAY**.
 |---|---|
 | Restart MPC once | Check **Unverified Controller Scripts** (step 1 of Install), then restart the MPC |
 | N stems saved, not in the pool yet | The split worked. Press ADD TO POOL, after a restart if it asks for one |
-| No file found for a pool sample | Save the project, so its samples are on a drive, and press POOL again. Or pick the file under FILES |
+| No file found for a sample | Save the project in MPC, then pick it again. steMPC finds a sample by its name, and doesn't search the big `Expansions` libraries |
 | Stop playback first | Stop the sequence and press SPLIT again |
 | Not enough free memory | Close other plugins or use a shorter sample |
 | Download failed | Check the network and press DOWNLOAD again; it carries on where it stopped |

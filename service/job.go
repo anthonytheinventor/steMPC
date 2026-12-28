@@ -110,7 +110,7 @@ func memAvailableMB() int {
 type made struct{ Path, Name string }
 
 // separate runs the whole job and returns the files it made and the stems left out for being silent.
-func separate(ctx context.Context, dir string, m model, sp split, src, base string, progress func(float64, time.Duration, string)) (files []made, silent []string, err error) {
+func separate(ctx context.Context, dir string, m model, sp split, src, to, base string, taken map[string]bool, progress func(float64, time.Duration, string)) (files []made, silent []string, err error) {
 	w, err := wavHeader(src)
 	if err != nil {
 		return nil, nil, err
@@ -171,7 +171,14 @@ func separate(ctx context.Context, dir string, m model, sp split, src, base stri
 	if base == "" {
 		base = "Sample"
 	}
-	folder, err := newFolder(filepath.Join(filepath.Dir(src), base+" Stems"))
+	folder, suffix, err := newFolder(to, base, func(suffix string) bool {
+		for _, p := range sp.parts {
+			if taken[base+" "+p.name+suffix] {
+				return false
+			}
+		}
+		return true
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -184,7 +191,7 @@ func separate(ctx context.Context, dir string, m model, sp split, src, base stri
 			silent = append(silent, sp.parts[i].name)
 			continue
 		}
-		f := made{Name: base + " " + sp.parts[i].name}
+		f := made{Name: base + " " + sp.parts[i].name + suffix}
 		f.Path = filepath.Join(folder, f.Name+".wav")
 		if err = writeWav(f.Path, o.l, o.r, false, gain); err != nil {
 			break
@@ -200,21 +207,25 @@ func separate(ctx context.Context, dir string, m model, sp split, src, base stri
 	return files, silent, err
 }
 
-func newFolder(p string) (string, error) {
+// newFolder makes a folder for one split. The suffix that makes it new also goes on the stems' names, so that each has a name
+// of its own in the pool, the same as its file's.
+func newFolder(in, base string, free func(suffix string) bool) (path, suffix string, err error) {
+	if err := os.MkdirAll(in, 0755); err != nil {
+		return "", "", fmt.Errorf("can't save the stems: %w", err)
+	}
 	for i := 1; i < 1000; i++ {
-		q := p
 		if i > 1 {
-			q = fmt.Sprintf("%s %d", p, i)
+			suffix = fmt.Sprintf(" %d", i)
 		}
-		err := os.Mkdir(q, 0755)
-		if err == nil {
-			return q, nil
+		if !free(suffix) {
+			continue
 		}
-		if !os.IsExist(err) {
-			return "", fmt.Errorf("can't write next to the sample: %w", err)
+		path = filepath.Join(in, base+suffix)
+		if err = os.Mkdir(path, 0755); err == nil || !os.IsExist(err) {
+			return
 		}
 	}
-	return "", errors.New("too many stem folders for this sample")
+	return "", "", errors.New("too many splits of this sample")
 }
 
 func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64, time.Duration)) error {
