@@ -1,0 +1,39 @@
+# How it works
+
+```
+ MPC app                                  outside MPC
+┌──────────────────────────┐   commands   ┌──────────────────────┐        ┌─────────────────┐
+│ plugin (screen, silent)  │ ───────────► │ stemmerd (service)   │ ─────► │ bs_roformer-cli │
+│                          │ ◄─────────── │ download, browse,    │ ◄───── │ (the engine)    │
+│                          │    state     │ mix, save            │  WAVs  └─────────────────┘
+│ controller script (Lua)  │ ◄─────────── │                      │
+│ adds to the sample pool  │ ───────────► │                      │
+└──────────────────────────┘ job / answer └──────────────────────┘
+```
+
+**Plugin.** Starts the service as its own systemd unit when it isn't running, sends it short commands
+(`/run/superior-stempc/cmd.sock`) and shows what it reports (`/run/superior-stempc/state`). A crash in the service or the engine
+can't take MPC down.
+
+**Service.** Exits by itself after 10 minutes without the plugin. It also exits when its program file was replaced (an update), so the
+plugin starts the new one, and removes the controller script when the plugin folder is gone (an uninstall).
+
+**Controller script.** Only MPC's Lua scripts can add a sample to the pool (`mpc.samples.AddSample`). MPC connects scripts to MIDI
+ports only while it starts, so ours names no port. Twice a second it reads `pool-job`, a small file next to itself, and writes
+`pool-answer`. The service asks it three things: *are you there*, *stop playback*, and *add these files*. Paths travel as hex because MPC's
+file reader drops spaces.
+
+**Engine.** BSRoformer.cpp on the four Cortex-A76 cores. `patches/ggml.patch` adds half-precision kernels for that CPU, which
+only 16-bit float (`F16`) models use. Audio is processed in 4-second chunks with a 0.33 s crossfade, about 13.6 s per chunk.
+The GPU was tried and was slower.
+
+**Splits.** The model always makes six stems. Splits with fewer parts add stems together, so they take the same time.
+When the stems would clip, all of them are turned down by the same amount, so they still add up to the original.
+
+## Measured on an MPC Live III, MPC OS 3.11
+
+| | |
+|---|---|
+| 15 s sample, 6 stems | 55 s |
+| Memory while splitting | about 750 MB |
+| Temperature at the end of a 15 s sample | 81 °C (the MPC slows itself down when hot, so long samples may take longer than estimated) |

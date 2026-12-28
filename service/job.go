@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,7 +216,7 @@ func newFolder(p string) (string, error) {
 
 func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64)) error {
 	args := []string{filepath.Join(dir, "bs_roformer-cli"), m.path(filepath.Join(dir, "models")), in, out, "--chunk-size", strconv.Itoa(chunk), "--overlap", "1"}
-	if ts, err := exec.LookPath("taskset"); err == nil {
+	if ts, err := exec.LookPath("taskset"); err == nil && runtime.NumCPU() >= 8 {
 		args = append([]string{ts, "f0"}, args...) // the four fast cores
 	}
 	c := exec.Command(args[0], args[1:]...)

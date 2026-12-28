@@ -119,13 +119,16 @@ eq(files[D .. "pool-answer"], "e;1;stop;end", "stopped")
 files[D .. "pool-job"] = "f;stop;end"
 s.HandleTimer()
 eq(stopped, 1, "already stopped")
+files[D .. "pool-job"] = "p;ping;end"
+s.HandleTimer()
+eq(files[D .. "pool-answer"], "p;1;ping;end", "ping")
 files[D .. "pool-job"] = "g;add;zz:11;end"
 s.HandleTimer()
 eq(timer, 500, "a damaged job")
 put("h", { { "/x/h.wav", "H" } })
 s.OnLoad()
 s.HandleTimer()
-eq(files[D .. "pool-answer"], "f;1;stop;end", "a job from before MPC started is ignored")
+eq(files[D .. "pool-answer"], "p;1;ping;end", "a job from before MPC started is ignored")
 s.OnUnload()
 eq(timer, nil, "unloaded")
 print_("script test: all passed")

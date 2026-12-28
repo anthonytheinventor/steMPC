@@ -43,10 +43,17 @@ type service struct {
 	seen     time.Time
 	last     string
 	jobs     int
+	asking   sync.Mutex // one job for the script at a time
+	link     int        // is the controller script there: 0 not known yet, 1 yes, -1 no
 }
+
+const linkHelp = "For the pool: allow Unverified Controller Scripts, restart MPC"
 
 func (s *service) settle() { // the phase when nothing is going on
 	s.prog, s.detail = 0, ""
+	if s.link < 0 {
+		s.detail = linkHelp
+	}
 	if !s.m.installed(filepath.Join(s.dir, "models")) {
 		s.phase, s.status = "model", fmt.Sprintf("Download the model first (%d MB)", s.m.Size/1000000)
 		return
@@ -232,9 +239,11 @@ func (s *service) doSplit(ctx context.Context) error {
 	src, sp, est := s.sample, splits[s.split], estimate(s.info.seconds())
 	s.mu.Unlock()
 	s.show("work", "Stopping playback", "", 0)
-	if n, err := s.ask(ctx, "stop", nil, 4*time.Second); err == nil && n == 0 {
+	n, err := s.ask(ctx, "stop", nil, 4*time.Second)
+	if err == nil && n == 0 {
 		return errors.New("stop playback first")
 	} // no answer: go on, the stems are still saved
+	s.setLink(err == nil)
 	start := time.Now()
 	files, silent, err := separate(ctx, s.dir, s.m, sp, src, func(p float64, what string) {
 		left := est - time.Since(start)
@@ -288,6 +297,8 @@ const noJob = "0;end"
 // ask leaves a job for the controller script and waits for its answer. The script can't read spaces or line breaks from
 // a file, so paths and names travel as hex.
 func (s *service) ask(ctx context.Context, what string, files []made, wait time.Duration) (int, error) {
+	s.asking.Lock()
+	defer s.asking.Unlock()
 	s.jobs++
 	id := fmt.Sprintf("%d-%d", time.Now().Unix(), s.jobs)
 	job := id + ";" + what
@@ -313,6 +324,71 @@ func (s *service) ask(ctx context.Context, what string, files []made, wait time.
 	return 0, errors.New("MPC's script didn't answer: turn on Unverified Controller Scripts and restart MPC")
 }
 
+func (s *service) setLink(ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link := -1
+	if ok {
+		link = 1
+	}
+	if link != s.link {
+		s.link = link
+		if s.cancel == nil && (s.phase == "ready" || s.phase == "model") {
+			s.settle()
+			s.publish()
+		}
+	}
+}
+
+// checkLink finds out, while the plugin is open and nothing runs, whether MPC has loaded the controller script, so the
+// screen can say so before a split rather than after it.
+func (s *service) checkLink() {
+	s.mu.Lock()
+	want := s.link != 1 && s.cancel == nil && time.Since(s.seen) < 10*time.Second
+	s.mu.Unlock()
+	if want {
+		_, err := s.ask(context.Background(), "ping", nil, 2*time.Second)
+		s.setLink(err == nil)
+	}
+}
+
+var scriptFiles = []string{"superiorStempc.lua", "superiorStempc.ini"}
+
+// removeScript takes our own files out of MPC's Devices folder, after the plugin was uninstalled.
+func (s *service) removeScript() {
+	for _, f := range append([]string{"pool-job", "pool-answer"}, scriptFiles...) {
+		os.Remove(filepath.Join(s.script, f))
+	}
+	os.Remove(s.script) // only when empty
+}
+
+type exeState int
+
+const (
+	exeSame exeState = iota
+	exeReplaced
+	exeGone
+)
+
+// exeNow tells whether the plugin was updated or uninstalled under the running service. A missing folder counts as gone
+// only while the folder above it is there: a drive that was pulled out is not an uninstall.
+func exeNow(exe string, was os.FileInfo) exeState {
+	now, err := os.Stat(exe)
+	switch {
+	case err == nil && now.Size() == was.Size() && now.ModTime().Equal(was.ModTime()):
+		return exeSame
+	case err == nil:
+		return exeReplaced
+	}
+	if _, err := os.Stat(filepath.Dir(exe)); err == nil {
+		return exeSame // half way through an update
+	}
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(exe))); err != nil {
+		return exeSame
+	}
+	return exeGone
+}
+
 // installScript puts the controller script into MPC's Devices folder. MPC loads it the next time it starts.
 func (s *service) installScript() error {
 	for _, root := range []string{"/nvme", "/storage", "/data/UserData", "/sdcard"} {
@@ -323,7 +399,7 @@ func (s *service) installScript() error {
 	if err := os.MkdirAll(s.script, 0755); err != nil {
 		return err
 	}
-	for _, f := range []string{"superiorStempc.lua", "superiorStempc.ini"} {
+	for _, f := range scriptFiles {
 		b, err := os.ReadFile(filepath.Join(s.dir, "script", f))
 		if err != nil {
 			return err
@@ -343,11 +419,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	was, err := os.Stat(exe)
+	if err != nil {
+		log.Fatal(err)
+	}
 	s := &service{dir: filepath.Dir(exe), run: "/run/superior-stempc", m: models[0], split: 0, seen: time.Now()}
 	if v := os.Getenv("STEMMER_RUN"); v != "" {
 		s.run = v
 	}
 	sock := filepath.Join(s.run, "cmd.sock")
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println(version)
+		return
+	}
 	if len(os.Args) > 1 { // stemmerd <command>: send it to the running service
 		c, err := net.Dial("unixgram", sock)
 		if err != nil {
@@ -390,15 +474,29 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
-		t := time.NewTicker(10 * time.Second)
+		t := time.NewTicker(5 * time.Second)
+		gone := 0
 		for {
 			select {
 			case <-quit:
 			case <-t.C:
 				s.mu.Lock()
-				idle := s.cancel == nil && time.Since(s.seen) > idleExit
+				busy := s.cancel != nil
+				idle := !busy && time.Since(s.seen) > idleExit
 				s.mu.Unlock()
+				switch exeNow(exe, was) {
+				case exeReplaced: // the plugin starts the new one
+					idle = !busy
+				case exeGone:
+					if gone++; gone >= 6 { // 30 s: not just an update swapping folders
+						s.removeScript()
+						idle = true
+					}
+				default:
+					gone = 0
+				}
 				if !idle {
+					s.checkLink()
 					continue
 				}
 			}

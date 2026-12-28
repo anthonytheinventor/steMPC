@@ -46,7 +46,7 @@ local function answer(id, n, note)
 	end
 end
 
--- "<id>;stop;end" or "<id>;add;<path>:<name>;...;end"
+-- "<id>;ping;end" (is the script there?), "<id>;stop;end" or "<id>;add;<path>:<name>;...;end"
 local function readJob()
 	local ok, text = pcall(mpc.filesystem.Read, dir .. "pool-job")
 	if not ok or type(text) ~= "string" then
@@ -122,6 +122,8 @@ function dev.HandleTimer()
 		job, waited = j, 0
 		if j.kind == "stop" then
 			return stopPlayback()
+		elseif j.kind ~= "add" then
+			return finish(1, "ping")
 		end
 		dev.timer.Start(TICK_MS)
 		return

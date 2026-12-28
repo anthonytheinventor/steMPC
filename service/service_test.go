@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -187,5 +188,162 @@ func TestAsk(t *testing.T) {
 	}
 	if _, err := s.ask(context.Background(), "stop", nil, 300*time.Millisecond); err == nil {
 		t.Fatal("no answer should be an error")
+	}
+}
+
+// newTestService has a stand-in engine that returns the input as every stem, and a one-byte model.
+func newTestService(t *testing.T) (*service, string) {
+	d := t.TempDir()
+	music := filepath.Join(d, "music")
+	for _, p := range []string{"models", "run", "dev", "music"} {
+		if err := os.Mkdir(filepath.Join(d, p), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(d, "bs_roformer-cli"), []byte("#!/bin/sh\n[ -e \"$(dirname \"$0\")/slow\" ] && exec sleep 30\nfor i in 0 1 2 3 4 5; do cp \"$2\" \"${3%.wav}_stem_$i.wav\"; done\n"), 0755)
+	m := models[0]
+	m.Size = 1
+	os.WriteFile(m.path(filepath.Join(d, "models")), []byte("x"), 0644)
+	x := sine(48000, 440, 48000)
+	for i := range x {
+		x[i] *= 0.4
+	}
+	if err := writeWav(filepath.Join(music, "My Beat.wav"), x, x, false, 1); err != nil {
+		t.Fatal(err)
+	}
+	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), m: m, seen: time.Now()}
+	s.b.drives = func() []string { return []string{music} }
+	s.b.open(music)
+	s.settle()
+	return s, music
+}
+
+func (s *service) waitPhase(t *testing.T, want string) {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		s.mu.Lock()
+		p, busy := s.phase, s.cancel != nil
+		s.mu.Unlock()
+		if p == want && (busy == (want == "work")) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("phase %s (%s, %s), want %s", s.phase, s.status, s.detail, want)
+}
+
+// scriptStandIn answers every job as MPC's script would.
+func scriptStandIn(ctx context.Context, dir string) {
+	last := ""
+	for ctx.Err() == nil {
+		b, _ := os.ReadFile(filepath.Join(dir, "pool-job"))
+		f := strings.Split(string(b), ";")
+		if len(f) >= 3 && f[0] != last && f[len(f)-1] == "end" {
+			last = f[0]
+			os.WriteFile(filepath.Join(dir, "pool-answer"), []byte(f[0]+";"+strconv.Itoa(max(1, len(f)-3))+";ok;end"), 0644)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestWholeSplit(t *testing.T) {
+	s, music := newTestService(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go scriptStandIn(ctx, s.script)
+	s.command("row 1")
+	s.command("split 1")
+	s.command("start")
+	s.waitPhase(t, "done")
+	if s.status != "4 stems added to the pool" || s.link != 1 {
+		t.Fatal(s.status, s.detail, s.link)
+	}
+	for _, n := range []string{"Drums", "Bass", "Vocals", "Other"} {
+		w, err := wavHeader(filepath.Join(music, "My Beat Stems", "My Beat "+n+".wav"))
+		if err != nil || w.bits != 24 || w.channels != 2 || w.rate != engineRate {
+			t.Error(n, w, err)
+		}
+	}
+	s.command("start") // again: a second folder, the first one stays
+	s.waitPhase(t, "done")
+	if _, err := os.Stat(filepath.Join(music, "My Beat Stems 2")); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(s.dir, "work-*")); len(left) != 0 {
+		t.Fatal("left behind", left)
+	}
+}
+
+func TestCancel(t *testing.T) {
+	s, music := newTestService(t)
+	os.WriteFile(filepath.Join(s.dir, "slow"), nil, 0644)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go scriptStandIn(ctx, s.script)
+	s.command("start")
+	if s.status != "Pick a sample first" {
+		t.Fatal(s.status)
+	}
+	s.command("row 1")
+	s.command("start")
+	s.waitPhase(t, "work")
+	time.Sleep(600 * time.Millisecond)
+	s.command("row 1") // ignored while it works
+	s.command("cancel")
+	s.waitPhase(t, "ready")
+	if left, _ := filepath.Glob(filepath.Join(s.dir, "work-*")); len(left) != 0 {
+		t.Fatal("left behind", left)
+	}
+	if e, _ := os.ReadDir(music); len(e) != 1 {
+		t.Fatal("a cancelled split left files", e)
+	}
+}
+
+func TestLinkHelp(t *testing.T) {
+	s, _ := newTestService(t)
+	s.checkLink()
+	if s.detail != linkHelp {
+		t.Fatal(s.detail)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go scriptStandIn(ctx, s.script)
+	s.checkLink()
+	if s.detail != "" || s.link != 1 {
+		t.Fatal(s.detail, s.link)
+	}
+}
+
+func TestExeNow(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "plugins", "ours")
+	exe := filepath.Join(d, "stemmerd")
+	os.MkdirAll(d, 0755)
+	os.WriteFile(exe, []byte("1"), 0755)
+	was, _ := os.Stat(exe)
+	check := func(want exeState, what string) {
+		t.Helper()
+		if got := exeNow(exe, was); got != want {
+			t.Errorf("%s: %d, want %d", what, got, want)
+		}
+	}
+	check(exeSame, "untouched")
+	os.WriteFile(exe, []byte("22"), 0755)
+	check(exeReplaced, "updated")
+	os.Remove(exe)
+	check(exeSame, "half way through an update")
+	os.Remove(d)
+	check(exeGone, "uninstalled")
+	os.Remove(filepath.Dir(d))
+	check(exeSame, "drive pulled out")
+}
+
+func TestRemoveScript(t *testing.T) {
+	s := &service{dir: "..", script: filepath.Join(t.TempDir(), "dev")}
+	if err := s.installScript(); err != nil {
+		t.Fatal(err)
+	}
+	s.removeScript()
+	if _, err := os.Stat(s.script); err == nil {
+		t.Fatal("still there")
 	}
 }

@@ -3,7 +3,7 @@
 # the folders the build uses, because the whole repository is very large. Prints the folder. Safe to run again after an
 # interrupted fetch.
 set -eu
-REF=${OPENMPC_REF:-574a89f0e1c3761e4d77e452c85d58da7e13c609}
+REF=${OPENMPC_REF:-03c15b35ede3b81c07b48d1e3a2e5f8a8d2aacab}
 OUT=$PWD/tmp/openmpc/$REF
 if [ ! -f "$OUT/.complete" ]; then
 	mkdir -p "$OUT"
