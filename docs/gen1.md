@@ -35,6 +35,21 @@ Gen1's Mali-T760 has no Vulkan driver in Mesa at all, only OpenGL ES 3.1 and Ope
 - **Expect minutes, not seconds.** The 6-stem model needs about 1,290 billion operations per chunk. If each core does one 4-wide multiply-add per cycle
   (not confirmed), a 15-second sample can't take less than about 1.5 minutes, and real code will be well above that.
 
+## Saving memory
+
+The 6-stem model on one 15-second instrumental clip, 64-bit build on a Mac. The last columns say how far below the stem the difference from the model's own settings
+(13.4-second chunks, 50% overlap) is: higher is closer.
+
+| Model | Chunk | Peak memory | Bass | Drums | Other |
+|---|---|---|---|---|---|
+| 16-bit | 4 s (what we use) | 756 MB | 27 dB | 24 dB | 17 dB |
+| 8-bit | 4 s | 610 MB | 27 dB | 24 dB | 17 dB |
+| 16-bit | 2 s | 595 MB | 23 dB | 20 dB | 11 dB |
+| 8-bit | 2 s | 442 MB | 23 dB | 20 dB | 11 dB |
+| 16-bit | 1 s | 501 MB | 15 dB | 12 dB | 12 dB |
+
+So try an 8-bit model first: it saves about 150 MB and changes almost nothing. Shorter chunks save memory too, but the stems get worse, and they don't save time.
+
 ## What we haven't tried
 
 Roughly in the order we would:
@@ -45,7 +60,7 @@ Roughly in the order we would:
 4. A matrix kernel in NEON or assembly for the A17, in 32-bit float. 12×4 fits its 16 registers. This is where most of the time goes.
 5. Packing the model's weights once at load, not on every call.
 6. Writing stems to disk as chunks finish, to save memory.
-7. 8-bit models. Half the size, and close to the original in a test on a Mac. We haven't timed one on an MPC with pinned threads.
+7. Timing 8-bit models on an MPC with pinned threads. `tools/quantize_q8.py` makes them; our fast code and the plugin only take 16-bit ones.
 8. A smaller model. The ones we tried all take about as long, whatever their file size. Asking for fewer stems doesn't help either.
 9. On Gen2: the NPU, or sharing work between CPU and GPU.
 
