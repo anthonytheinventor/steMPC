@@ -44,7 +44,7 @@ func (s *service) looked() model { return s.byID(s.look) }
 // listed is the first choices and everything that is installed, or with "more" all of them, sorted.
 func (s *service) listed() (l []model) {
 	for _, m := range s.models {
-		if s.more || m.Top || m.installed(s.modelDir()) {
+		if s.more || m.Top || m.installed(s.modelDir()) || s.dlBusy && m.ID == s.look {
 			l = append(l, m)
 		}
 	}
@@ -87,7 +87,10 @@ func (s *service) lookAt(id string) {
 	if s.byID(id).ID != id {
 		return
 	}
-	s.look, s.open, s.sure, s.dlText = id, true, false, ""
+	if id != s.look {
+		s.dlText = ""
+	}
+	s.look, s.open, s.sure = id, true, false
 }
 
 func (s *service) useModel(m model) {
@@ -193,6 +196,24 @@ func (s *service) action(m model) string {
 	return "none"
 }
 
+// button is what the list says about a model, what a touch there does, and how it looks: 1 selected, 2 and 3 buttons, 4 busy.
+func (s *service) button(m model) (text, does string, look int) {
+	_, err := os.Stat(m.path(s.modelDir()) + ".part")
+	switch {
+	case m.installed(s.modelDir()) && m.ID == s.used:
+		return "Selected", "", 1
+	case m.installed(s.modelDir()):
+		return "Select", "use " + m.ID, 2
+	case s.dlBusy && m.ID == s.look:
+		return fmt.Sprintf("%.0f%%", s.dlProg*100), "", 4
+	case s.dlText != "" && m.ID == s.look:
+		return "Try again", "get " + m.ID, 3
+	case err == nil:
+		return "Resume", "get " + m.ID, 3
+	}
+	return "Get", "get " + m.ID, 3
+}
+
 // terms puts a licence into words: short for the list, and what to watch out for.
 func (m model) terms() (short, note string) {
 	switch {
@@ -251,15 +272,8 @@ func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 			size, stems = mb(m.Size), fmt.Sprint(len(m.names()))
 		}
 		short, _ := m.terms()
-		state := ""
-		switch {
-		case !m.installed(s.modelDir()):
-		case m.ID == s.used:
-			state = "Selected"
-		default:
-			state = "Installed"
-		}
-		row(o, "model", state == "Selected", "open "+m.ID, m.Name, size, stems, short, state)
+		state, does, look := s.button(m)
+		row(o, "model", state == "Selected", "open "+m.ID, m.Name, size, stems, short, state, does, fmt.Sprint(look))
 	}
 	if s.more {
 		row(o, "model", false, "more", "Show fewer")

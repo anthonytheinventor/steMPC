@@ -131,9 +131,15 @@ func TestSecondModel(t *testing.T) {
 	if !s.says("act=none") || !s.says("dstems=Vocals, Music") {
 		t.Fatal(s.last)
 	}
-	s.command("download")
-	waitFor(t, s, "the download", func() bool { return s.said("act=used") && s.cancel == nil })
-	if !s.says("opt1=Vocals") || !s.says("opt2=Music") || !s.says("opt3=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\n") {
+	s.command("back")
+	s.command("get two") // from the list; it doesn't take over from the one in use
+	waitFor(t, s, "the download", func() bool { return strings.Contains(s.last, "\tSelect\tuse two\t2\n") && s.cancel == nil })
+	s.command("use two")
+	s.command("open two")
+	if !s.says("act=used") {
+		t.Fatal(s.last)
+	}
+	if !s.says("opt1=Vocals") || !s.says("opt2=Music") || !s.says("opt3=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\t\t1\n") {
 		t.Fatal(s.last)
 	}
 	// as after a restart
@@ -200,7 +206,7 @@ func TestModelList(t *testing.T) {
 	os.WriteFile(other.path(s.modelDir()), nil, 0644)
 	os.Truncate(other.path(s.modelDir()), other.Size)
 	s.publish()
-	if count() != 6 || !strings.Contains(s.last, "\topen "+other.ID+"\t") || !strings.Contains(s.last, "\tInstalled\n") || !s.says("scount=2") {
+	if count() != 6 || !strings.Contains(s.last, "\topen "+other.ID+"\t") || !strings.Contains(s.last, "\tSelect\tuse "+other.ID+"\t2\n") || !s.says("scount=2") {
 		t.Fatal(count(), s.last)
 	}
 	s.command("more")

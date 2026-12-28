@@ -48,13 +48,13 @@ static const char *WORDS[E_COUNT][9] = {
 /* The two lists. The service sends all the rows; which of them are on the screen is decided here, so that scrolling is quick.
  * A row is lines of one text per column; the screen has "<column>_1".. for them, and "<tap>_1".. to touch. */
 enum { L_POOL, L_MODEL, L_COUNT };
-#define COLS 6
+#define COLS 8
 static const struct list_def {
     const char *line, *tap, *drag, *bar, *col[COLS];
     int rows;
 } LISTS[L_COUNT] = {
     {"pool", "ptap", "pdrag", "pbar", {"row", NULL, "sub", NULL, "len"}, 7},
-    {"model", "mtap", "mdrag", "mbar", {NULL, "mrow", "msize", "mstems", "mlic", "mstat"}, 7}, /* the first is the command a tap sends */
+    {"model", "mtap", "mdrag", "mbar", {NULL, "mrow", "msize", "mstems", "mlic", "mstat", NULL, NULL}, 7}, /* the first is the command a tap sends, the last two are for the button */
 };
 #define BAR_FRAMES 28 /* in bar.png and bar2.png: nothing, then the places of the handle */
 
@@ -81,7 +81,7 @@ typedef struct {
  * lifts. So a touch is a tap unless the finger moves soon after. */
 typedef struct {
     int list, row;      /* of the tap that waits; row < 0: none */
-    int fold;           /* it is on the arrow before a sample */
+    int side;           /* it is on the arrow before a sample, or on a model's button */
     long long down;     /* when */
     int dragging;
     float at;           /* how far the finger is, in rows */
@@ -287,12 +287,15 @@ static void settle_tap(st_t *s, long long now) {
     if (f->row >= 0 && now - f->down >= TAP_MS) {
         int i = first_row(s, f->list) + f->row;
         if (i < s->v.n[f->list]) {
-            if (f->list == L_POOL && f->fold && atoi(pool_cell(&s->v, i, 3))) snprintf(c, sizeof c, "fold %d", i + 1);
+            if (f->list == L_POOL && f->side && atoi(pool_cell(&s->v, i, 3))) snprintf(c, sizeof c, "fold %d", i + 1);
             else if (f->list == L_POOL && s->v.row[L_POOL][i].on && atomic_load(&s->playing)) { /* again: stop */
                 atomic_store(&s->stop, 1);
                 strcpy(c, "stop");
             } else if (f->list == L_POOL) snprintf(c, sizeof c, "row %d %s", i + 1, s->id);
-            else if (s->v.row[f->list][i].cell[0]) snprintf(c, sizeof c, "%s", s->v.row[f->list][i].cell[0]);
+            else {
+                char **w = s->v.row[f->list][i].cell, *does = f->side && w[6] && *w[6] ? w[6] : w[0];
+                if (does) snprintf(c, sizeof c, "%s", does);
+            }
         }
         f->row = -1;
     }
@@ -408,14 +411,14 @@ static void midi(void *i, const uint8_t *m, int n) { (void)i, (void)m, (void)n; 
 static const char *PLAIN[] = {"start", "cancel", "download", "use", "remove", "keep", "delete", "back"};
 static const char *TAPPED[] = {"addpool"};
 
-static void tap(st_t *s, int l, int row, int fold) {
+static void tap(st_t *s, int l, int row, int side) {
     long long now = now_ms();
     pthread_mutex_lock(&s->mu);
     finger_t *f = &s->finger;
     int running = f->speed != 0; /* a touch stops it, and does nothing else */
     memset(f, 0, sizeof *f);
     f->list = l;
-    f->fold = fold;
+    f->side = side;
     f->row = running ? -1 : row;
     f->down = f->since = now;
     pthread_mutex_unlock(&s->mu);
@@ -453,7 +456,7 @@ static void set_param(void *inst, const char *key, const char *val) {
     for (int l = 0; l < L_COUNT; l++) {
         int i = row_key(key, LISTS[l].tap, &rest);
         if (i >= 0) tap(s, l, i, 0);
-        else if (l == L_POOL && (i = row_key(key, "pfold", &rest)) >= 0) tap(s, l, i, 1);
+        else if ((i = row_key(key, l == L_POOL ? "pfold" : "mget", &rest)) >= 0) tap(s, l, i, 1);
         else if (!strcmp(key, LISTS[l].drag)) drag(s, l, (v - 0.5f) * DRAG_ROWS);
         else continue;
         return;
@@ -511,7 +514,11 @@ static int get_param(void *inst, const char *key, char *b, int n) {
             r = snprintf(b, n, "%.4f", icon(atoi(pool_cell(v, i, 1)), 0));
         }
         if ((i = row_key(key, "fold", &rest)) >= 0) r = snprintf(b, n, "%.4f", atoi(pool_cell(v, i + first_row(s, L_POOL), 3)) / 2.0f);
-        if (row_key(key, "pfold", &rest) >= 0 || row_key(key, "osort", &rest) >= 0) r = snprintf(b, n, "0.5");
+        if (row_key(key, "pfold", &rest) >= 0 || row_key(key, "mget", &rest) >= 0 || row_key(key, "osort", &rest) >= 0) r = snprintf(b, n, "0.5");
+        if ((i = row_key(key, "mlook", &rest)) >= 0) {
+            i += first_row(s, L_MODEL);
+            r = snprintf(b, n, "%.4f", i < v->n[L_MODEL] && v->row[L_MODEL][i].cell[7] ? atoi(v->row[L_MODEL][i].cell[7]) / 4.0f : 0);
+        }
         if ((i = row_key(key, "arrow", &rest)) >= 0) { /* none, up, down */
             int by = v->sort[i >= SORTS], at = i >= SORTS ? i - SORTS + 1 : i + 1;
             r = snprintf(b, n, "%.1f", by == at ? 0.5f : by == -at ? 1.0f : 0.0f);

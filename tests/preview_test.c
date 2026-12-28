@@ -73,7 +73,7 @@ static void lists(void *p) {
     CHECK(!bind(sock, (void *)&a, sizeof a));
     FILE *f = fopen("/run/stempc/state.new", "w");
     fprintf(f, "phase=ready\nmview=list\nmsort=2\npsort=-1\nopt2=Bass\nopt2_on=1\nopt2_icon=2\n");
-    for (int i = 0; i < 40; i++) fprintf(f, "model=%d\topen m%d\tM%d\t%d MB\t2\tMIT\t\n", i == 1, i, i, i * 10);
+    for (int i = 0; i < 40; i++) fprintf(f, "model=%d\topen m%d\tM%d\t%d MB\t2\tMIT\t%s\t%s\t%d\n", i == 1, i, i, i * 10, i == 1 ? "Selected" : "Get", i == 3 ? "get m3" : "", i == 1 ? 1 : 3);
     for (int i = 0; i < 3; i++) fprintf(f, "pool=0\t%s\t%d\t%s\t%d\t8.0 s\n", i ? "" : "S0", i, i == 1 ? "S1" : i ? "S2" : "", i ? 0 : 2);
     fclose(f);
     rename("/run/stempc/state.new", "/run/stempc/state");
@@ -86,6 +86,11 @@ static void lists(void *p) {
     E->set_param(p, "mtap_3", "1");
     move(p, 0.1f, 2); /* a finger is never quite still */
     CHECK(!strcmp(sent(sock), "open m2") && first(p) == 0);
+    CHECK(atof(get(p, "mlook_2")) == 0.25 && atof(get(p, "mlook_1")) == 0.75 && !strcmp(get(p, "mstat_2"), "Selected"));
+    E->set_param(p, "mget_4", "1");
+    CHECK(!strcmp(sent(sock), "get m3"));
+    E->set_param(p, "mget_2", "1"); /* not a button: opens it */
+    CHECK(!strcmp(sent(sock), "open m1"));
     E->set_param(p, "ptap_2", "1");
     CHECK(!strncmp(sent(sock), "row 2 ", 6));
     CHECK(atof(get(p, "tagicon_1")) == 0 && atof(get(p, "tagicon_3")) > atof(get(p, "tagicon_2")));

@@ -56,7 +56,7 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
 3. Add **steMPC** as an insert effect on any track. A drum or keygroup track is a natural home. The track's own sound passes
    through unchanged.
-4. Open the **MODELS** tab, pick a model and press **INSTALL**. The 6-stem one is 350 MB, once.
+4. Open the **MODELS** tab, and tap **Get** beside a model. The 6-stem one is 350 MB, once.
 5. **Restart the MPC one more time.** This connects steMPC to the sample pool. If you split something before that, nothing is
    lost: press **ADD TO POOL** after the restart.
 
@@ -71,8 +71,9 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 <p align="center"><img src="docs/screenshots/models.png" width="760" alt="The MODELS screen: each model with its size, number of stems and license"></p>
 
 The **MODELS** tab lists the models with their size, number of stems and license. At the top it says which one is selected, how much
-room your models take and how much is left. Tap a model to see what it does, who made it and where it comes from. Press **INSTALL** to
-download it, **SELECT** to split with it, and **REMOVE** to get the room back.
+room your models take and how much is left. The one in use says **Selected** in
+green. Tap **Get** to download a model and **Select** to split with it. Tap anywhere else on its row to see what it does, who made it and
+where it comes from, and to remove it.
 
 | Model | Gives | Size | License |
 |---|---|---|---|

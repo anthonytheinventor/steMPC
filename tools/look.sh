@@ -8,6 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 M=$1; shift
 N="Pragmatic Idealist - VST - steMPC"; D="/nvme/VST2 Plugins/$N"
+GRAB='./drmgrab /dev/dri/card0 2>/dev/null || ./drmgrab /dev/dri/card1 2>/dev/null'
 newer() { [ ! -e "$1" ] || [ -n "$(find "$2" -maxdepth 1 -type f -newer "$1" $3 | head -n 1)" ]; }
 # Someone may be using it: touch nothing unless steMPC's screen is open.
 mine() {
@@ -38,10 +39,23 @@ cmp -s tmp/look.png tmp/look_before.png || { echo "The screen is changing, someo
 if [ -e .new/stemmerd ]; then systemctl stop stempc || true; mv -f .new/stemmerd .; systemd-run -q --collect --unit=stempc '$D/stemmerd'; fi
 rm -r .new; cd /data/stempc-install
 t() { ./touch \$1 \$2 \${3:-} \${4:-} \${5:-} >/dev/null; }
-if [ -z "${LOST:-}" ]; then t 455 55; sleep 0.8   # off the track; MPC goes to the track mixer
-else t 3 400 220 400 250; sleep 0.7; t 115 700; sleep 1; t 745 770; sleep 0.6; fi   # from the browser: side drawer, TRACK MIXER, EFFECTS
+[ -n "${LOST:-}" ] || { t 455 55; sleep 0.8; }   # off the track; MPC goes back to the screen it was on before
+$GRAB" >tmp/look.raw
+uv run -q --with pillow python tools/shot.py tmp/look.raw tmp/look.png
+where=$(uv run -q --with pillow python -c "
+from PIL import Image
+i = Image.open('tmp/look.png').convert('RGB')
+r, g, b = i.getpixel((100, 90))
+print('mixer' if g > 200 and r < 60 else 'browser' if i.getpixel((40, 741))[0] > 180 or i.getpixel((640, 200))[0] < 70 else 'lost')")
+case $where in
+mixer) go="" ;;
+browser) go="t 3 400 220 400 250; sleep 0.7; t 115 700; sleep 1; t 745 770; sleep 0.6" ;;   # side drawer, TRACK MIXER, EFFECTS
+*) echo "Don't know this screen, stopped. See tmp/look.png"; exit 1 ;;
+esac
+ssh "$M" "cd /data/stempc-install; t() { ./touch \$1 \$2 \${3:-} \${4:-} \${5:-} >/dev/null; }
+$go
 t 80 368; sleep 0.8; for i in 1 2 3; do t 600 690 600 120 160; sleep 0.3; done
 t 600 693; sleep 0.4; t 958 770; sleep 1; t 80 368; sleep 1.2
 set -- $*; while [ \$# -gt 1 ]; do t \$1 \$2; sleep 0.8; shift 2; done
-./drmgrab /dev/dri/card0 2>/dev/null || ./drmgrab /dev/dri/card1 2>/dev/null" >tmp/look.raw
+$GRAB" >tmp/look.raw
 uv run -q --with pillow python tools/shot.py tmp/look.raw tmp/look.png

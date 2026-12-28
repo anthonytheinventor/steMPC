@@ -1215,6 +1215,118 @@
    "max": 1.0,
    "default": 0.5,
    "automatable": false
+  },
+  {
+   "key": "mlook_1",
+   "name": "Button 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_1",
+   "name": "Press 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mlook_2",
+   "name": "Button 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_2",
+   "name": "Press 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mlook_3",
+   "name": "Button 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_3",
+   "name": "Press 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mlook_4",
+   "name": "Button 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_4",
+   "name": "Press 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mlook_5",
+   "name": "Button 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_5",
+   "name": "Press 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mlook_6",
+   "name": "Button 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_6",
+   "name": "Press 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mlook_7",
+   "name": "Button 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mget_7",
+   "name": "Press 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
   }
  ]
 }

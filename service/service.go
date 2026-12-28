@@ -153,6 +153,11 @@ func (s *service) command(c string) {
 		s.previews++ // one that is on its way isn't wanted either
 		s.preview = 0
 		return
+	case "open": // while one comes in, only that one can be opened
+		if s.dlBusy && arg == s.look {
+			s.open = true
+			return
+		}
 	case "cancel":
 		if s.cancel != nil {
 			s.cancel()
@@ -189,11 +194,20 @@ func (s *service) command(c string) {
 		s.toggle(n - 1)
 	case "open":
 		s.lookAt(strings.TrimPrefix(c, "open "))
-	case "use":
-		s.useModel(s.looked())
+	case "use": // the one on show, or "use <id>" from the list
+		if arg == "" {
+			arg = s.look
+		}
+		s.useModel(s.byID(arg))
 	case "remove", "keep", "delete":
 		s.discard(f[0])
-	case "download":
+	case "download", "get": // the one on show, or "get <id>" from the list
+		if arg != "" {
+			if s.byID(arg).ID != arg {
+				return
+			}
+			s.look = arg
+		}
 		if m := s.looked(); m.Size > 0 && !m.installed(s.modelDir()) {
 			s.dlBusy, s.sure, s.dlText, s.dlProg = true, false, "Connecting", 0
 			s.background(s.doDownload)
@@ -335,7 +349,7 @@ func (s *service) background(job func(context.Context) error) {
 			if err != nil && !stopped {
 				log.Print(err)
 				s.dlText = err.Error()
-			} else if err == nil {
+			} else if err == nil && !s.model().installed(s.modelDir()) { // the first one
 				s.useModel(s.looked())
 			}
 		case stopped && s.phase != "saved":

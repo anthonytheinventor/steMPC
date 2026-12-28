@@ -72,3 +72,10 @@ for name, size, color, shapes in (("arrow.png", 18, "#c7cce0", ("M4 15 12 7l8 8"
         art = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>'
         im.paste(Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=art)))), (0, size * (i + 1)))
     im.save(name)
+# A model's button in the list: nothing, selected, select, get, busy.
+W, H = 150, 46
+im = Image.new("RGBA", (W, H * 5), (0, 0, 0, 0))
+for i, (fill, line) in enumerate((("#2e8b57", "#2e8b57"), ("#3c3d45", "#5a5c68"), ("none", "#7f8398"), ("#2a2b31", "#2a2b31"))):
+    art = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}"><rect x="1" y="1" width="{W - 2}" height="{H - 2}" rx="8" fill="{fill}" stroke="{line}" stroke-width="2"/></svg>'
+    im.paste(Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=art)))), (0, H * (i + 1)))
+im.save("pills.png")
