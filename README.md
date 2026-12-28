@@ -1,20 +1,15 @@
-<h1 align="center">steMPC</h1>
+<h1 align="center">steMPC <sub><sup><i>(/ˌstɛm.piːˈsiː/)</i> An advanced stem splitter for MPC standalone.</sup></sub></h1>
 
-<p align="center">(/ˌstɛm.piːˈsiː/)</p>
+<p align="center"><i><b>v0.2.0</b> · <a href="https://open-mpc.github.io/#p-stempc"><b>Get it on Open MPC</b></a> · <a href="CHANGELOG.md">changelog</a> · <a href="docs/manual.md">manual</a></i></p>
 
-<p align="center"><b>An advanced stem splitter for MPC standalone.</b></p>
-
-<p align="center"><b>v0.2.0</b> · <a href="https://open-mpc.github.io/#p-stempc"><b>Get it on Open MPC</b></a> · <a href="CHANGELOG.md">changelog</a> · <a href="docs/manual.md">manual</a></p>
-
-<p align="center"><b>Gen2 only</b>, tested on the MPC Live III with MPC OS 3.11</p>
-
-## Better stems than the MPC makes on its own, and faster
+## But why?
 
 - Six stems instead of four
 - Higher quality, faster, and more versatile than the stock separation
 - 15 seconds of audio in 31 seconds on a Live III. The built-in stems took about 52
 - More models for vocals, reverb and noise, right in the plugin
 - Stems land in your sample pool
+- Gen2 only, tested on the MPC Live III with MPC OS 3.11
 
 <p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
 
