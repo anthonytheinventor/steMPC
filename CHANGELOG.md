@@ -3,7 +3,7 @@
 All notable changes to steMPC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `VERSION`.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-28
 
 Splitting is almost twice as fast. On a Live III the stems of a 15-second sample are ready in 31 seconds, down from about 55, and they
 sound the same.
