@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+### Changed
+
+- The manufacturer is now jhirn, so the plugin's folder is `jhirn - VST - steMPC`. The installer moves your models
+  over. If you copied 0.1.0 by hand, move its `models` folder into the new one, then delete
+  `Pragmatic Idealist - VST - steMPC`.
+- The license is at the top level of the zip and of the plugin folder, as `LICENSE`.
+
 ## [0.1.0] - 2026-12-27
 
 The first release. Tested on an MPC Live III with MPC OS 3.11 (build 20261129170449).

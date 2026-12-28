@@ -1,6 +1,6 @@
 {
  "name": "steMPC",
- "vendor": "Pragmatic Idealist",
+ "vendor": "jhirn",
  "uid": "StMp",
  "version": 1000,
  "so": "stempc.so",

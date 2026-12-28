@@ -51,7 +51,7 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
    **Unverified Controller Scripts**. MPC saves its settings when it shuts down cleanly, so turn the MPC off with its power
    button and on again.
 2. Download `steMPC-<version>-mpc-aarch64.zip` from the [latest release](https://github.com/jhirn/steMPC/releases/latest) and
-   unzip it. Copy the folder `portable/Pragmatic Idealist - VST - steMPC` into `VST2 Plugins`
+   unzip it. Copy the folder `portable/jhirn - VST - steMPC` into `VST2 Plugins`
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
 3. Add **steMPC** as an insert effect on any track. A drum or keygroup track is a natural home. The track's own sound passes
    through unchanged.

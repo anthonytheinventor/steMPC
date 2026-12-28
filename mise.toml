@@ -39,7 +39,7 @@ sources = ["plugin/*", "tools/touch_rows.py"]
 outputs = ["plugin/build/aarch64/stempc.so"]
 run = '''
 bash "$(tools/openmpc.sh)/tools/build_port.sh" plugin/vst.json aarch64
-python tools/touch_rows.py "plugin/build/skin/Pragmatic Idealist - VST - steMPC/Plugin Skins"
+python tools/touch_rows.py "plugin/build/skin/jhirn - VST - steMPC/Plugin Skins"
 '''
 
 [tasks.preview]
@@ -47,7 +47,7 @@ description = "Draw the plugin's screen to tmp/page_*.png, one picture per state
 depends = ["build:plugin"]
 run = '''
 docker run --rm -e HOME=/tmp -v "$PWD":/w -v "$(tools/openmpc.sh)":/mv:ro -w /w mpc-vst-html-art \
-  python3 /mv/tools/studio.py preview "plugin/build/skin/Pragmatic Idealist - VST - steMPC/Plugin Skins" -o tmp/page_%d.png
+  python3 /mv/tools/studio.py preview "plugin/build/skin/jhirn - VST - steMPC/Plugin Skins" -o tmp/page_%d.png
 '''
 
 # ------------------------------------------------------------- test & lint ---
@@ -105,19 +105,19 @@ mkdir -p dist tmp
 S=$(mktemp -d tmp/stage.XXXXXX) # a fresh folder, so nothing from an earlier build gets in
 mkdir "$S/script" "$S/licenses"
 cp script/stempc.lua script/stempc.ini "$S/script/"
-cp LICENSE "$S/licenses/stempc.txt"
 cp plugin/icons.LICENSE "$S/licenses/lucide-icons.txt"
 cp build/engine/LICENSE "$S/licenses/BSRoformer.cpp.txt"
 cp build/ggml/LICENSE "$S/licenses/ggml.txt"
 cp build/stemmerd build/bs_roformer-cli plugin/build/aarch64/stempc.so "$S/"
-python "$O/tools/release.py" --so "$S/stempc.so" --skin "plugin/build/skin/Pragmatic Idealist - VST - steMPC" \
+python "$O/tools/release.py" --so "$S/stempc.so" --skin "plugin/build/skin/jhirn - VST - steMPC" \
   --entry plugin/build/pluginlist-entry.xml --version "${VERSION%%-*}" --id stempc --repo "$STEMMER_REPO" --license MIT \
-  --extra "$S/stemmerd:stemmerd" --extra "$S/bs_roformer-cli:bs_roformer-cli" --extra "$S/script:script" --extra "$S/licenses:licenses" \
-  --user-data models --min-os 3.11 \
+  --extra "$S/stemmerd:stemmerd" --extra "$S/bs_roformer-cli:bs_roformer-cli" --extra "$S/script:script" --extra "$S/licenses:licenses" --extra LICENSE:LICENSE \
+  --user-data models --min-os 3.11 --retire "Pragmatic Idealist - VST - steMPC" \
   --asset-name steMPC \
   --about "Splits a sample into stems on the MPC and adds them to the sample pool." \
   --requires "MPC Live III, MPC OS 3.11, with Preferences > Enhancements > Unverified Controller Scripts on. Downloads a model from Hugging Face on first use (350 MB for 6 stems)." \
   -o dist
+python tools/zip_license.py "dist/steMPC-${VERSION%%-*}-mpc-aarch64.zip"
 python "$O/tools/catalog_check.py" "dist/steMPC-${VERSION%%-*}-mpc-aarch64.zip" --catalog --expect-id stempc --expect-repo "$STEMMER_REPO"
 # Install, upgrade and uninstall it in a scratch folder, on Linux as on the MPC. The version is given because Open MPC's installer stops without a
 # word when --min-os is set and there is no MPC to ask.

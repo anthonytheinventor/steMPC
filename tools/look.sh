@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 M=$1; shift
-N="Pragmatic Idealist - VST - steMPC"; D="/nvme/VST2 Plugins/$N"
+N="jhirn - VST - steMPC"; D="/nvme/VST2 Plugins/$N"
 GRAB='./drmgrab /dev/dri/card0 2>/dev/null || ./drmgrab /dev/dri/card1 2>/dev/null'
 newer() { [ ! -e "$1" ] || [ -n "$(find "$2" -maxdepth 1 -type f -newer "$1" $3 | head -n 1)" ]; }
 # Someone may be using it: touch nothing unless steMPC's screen is open.
