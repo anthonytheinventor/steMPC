@@ -285,7 +285,7 @@ type pace struct {
 	each    time.Duration
 }
 
-const usualChunk = 13500 * time.Millisecond // on an MPC Live III, with 6 stems
+const usualChunk = 7 * time.Second // on an MPC Live III, with 6 stems
 
 func (p *pace) at(t time.Duration, done int) (float64, time.Duration) {
 	if done = min(done, p.n); done > p.done {

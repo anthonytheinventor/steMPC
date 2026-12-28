@@ -361,6 +361,7 @@ func (s *service) background(job func(context.Context) error) {
 			log.Print(err)
 			s.phase, s.status, s.detail, s.prog = "error", "That didn't work", err.Error(), 0
 		}
+		s.dropHidden()
 		s.publish()
 	}()
 }

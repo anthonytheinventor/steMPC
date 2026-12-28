@@ -122,6 +122,38 @@ func TestTree(t *testing.T) {
 	}
 }
 
+// A stem that is folded away is no longer picked: AUDITION and SPLIT would act on something that can't be seen.
+func TestFoldDrops(t *testing.T) {
+	fresh := func(name string) *service {
+		return &service{dir: t.TempDir(), name: name, sample: "/x.wav", preview: 3, phase: "error", settings: settings{PoolSort: 1},
+			shelf: shelf{models: models, used: "sw6"}, pool: []poolSample{{name: "A"}, {name: "A Bass", stem: "Bass", from: "A"}, {name: "B"}}}
+	}
+	s := fresh("A Bass")
+	s.fold(0)
+	if s.name != "" || s.sample != "" || s.preview != 0 || s.previews != 1 || s.finding != 1 {
+		t.Error("still picked or playing", s.name, s.sample, s.preview)
+	}
+	for _, n := range []string{"A", "B"} { // these can still be seen
+		if s = fresh(n); true {
+			s.fold(0)
+		}
+		if s.name != n || s.sample == "" || s.preview != 3 {
+			t.Error("dropped", n)
+		}
+	}
+	s = fresh("A Bass") // a split keeps its sample until it is over
+	s.cancel = func() {}
+	s.fold(0)
+	if s.name != "A Bass" || s.sample == "" {
+		t.Error("dropped while it splits")
+	}
+	s.cancel = nil
+	s.dropHidden()
+	if s.name != "" {
+		t.Error("kept after the split")
+	}
+}
+
 func TestModelSort(t *testing.T) {
 	s := service{dir: t.TempDir(), shelf: shelf{models: models, used: "sw6", more: true}}
 	s.loadSettings()

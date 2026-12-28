@@ -142,6 +142,22 @@ func (s *service) fold(row int) {
 			s.folded = map[string]bool{}
 		}
 		s.folded[name] = !s.folded[name]
+		s.dropHidden()
+	}
+}
+
+// dropHidden lets go of the picked sample when it is folded away, so nothing acts on one that can't be seen. A split that
+// is running keeps its sample; this is called again after it.
+func (s *service) dropHidden() {
+	at := slices.IndexFunc(s.pool, func(p poolSample) bool { return p.name == s.name })
+	if s.cancel != nil || at < 0 || slices.ContainsFunc(s.tree(), func(n node) bool { return n.at == at }) {
+		return
+	}
+	s.sample, s.name, s.preview = "", "", 0
+	s.finding++  // its file may still be looked for,
+	s.previews++ // or be on its way to play
+	if s.phase == "ready" || s.phase == "error" {
+		s.settle()
 	}
 }
 

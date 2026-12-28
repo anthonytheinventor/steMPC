@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 - Splits take a little over half the time. On a Live III a 15-second sample has its stems ready in 31 seconds, down from about 55. The stems sound the same.
 
+### Fixed
+
+- Folding a sample away deselects a stem under it, so AUDITION no longer plays one you can't see.
+
 ## [0.1.1] - 2026-12-27
 
 ### Changed
