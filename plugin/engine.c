@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #endif
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -21,22 +22,51 @@
 #include "plugin_dir.h"
 
 #define RUN_DIR "/run/stempc"
-#define ROWS 8
-#define PAGES 3 /* pictures in qr.png after the empty one */
 #define TXT 128
+#define CMD 512
 #define FADE 256 /* frames, so a stopped preview doesn't click */
+#define OPTS 6
+#define MAXROWS 20000
+#define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
-enum { T_STATUS, T_DETAIL, T_PATH, T_PAGE, T_SAMPLE, T_ABOUT, T_DLTEXT, T_MNAME, T_MABOUT, T_MBY, T_MLICENCE, T_MLINK, T_MDISK, T_MPAGE, T_UMODEL, T_COUNT };
-static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "page", "sample", "about", "dltext", "mname", "mabout", "mby", "mlicence", "mlink", "mdisk", "mpage", "umodel"};
+enum { T_STATUS, T_DETAIL, T_PATH, T_SAMPLE, T_ABOUT, T_UMODEL, T_DLTEXT, T_SUSE, T_SCOUNT, T_SUSED, T_SFREE, T_DNAME, T_DABOUT,
+       T_DSTEMS, T_DSIZE, T_DLICENCE, T_DNOTE, T_DBY, T_DLINK, T_DFILE, T_COUNT };
+static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "sample", "about", "umodel", "dltext", "suse", "scount", "sused", "sfree", "dname",
+                                     "dabout", "dstems", "dsize", "dlicence", "dnote", "dby", "dlink", "dfile"};
 
-/* the lists: the pool, the models, and the ways to split. The service has "row1", MPC "row_1". */
-enum { L_ROW, L_MROW, L_OPT, L_COUNT };
-static const char *LISTS[L_COUNT] = {"row", "mrow", "opt"}, *TAPS[L_COUNT] = {"row", "model", "opt"};
+/* parameters that show one of a few things; the service sends the word */
+enum { E_PHASE, E_MVIEW, E_ACT, E_COUNT };
+static const char *ENUMS[E_COUNT] = {"phase", "mview", "act"};
+static const char *WORDS[E_COUNT][9] = {
+    {"model", "ready", "work", "done", "saved", "error"},
+    {"list", "detail", "help"},
+    {"hidden", "unknown", "none", "part", "busy", "installed", "used", "sure"},
+};
+
+/* The two lists. The service sends all the rows; which of them are on the screen is decided here, so that scrolling is quick.
+ * A row is lines of one text per column; the screen has "<column>_1".. for them, and "<tap>_1".. to touch. */
+enum { L_POOL, L_MODEL, L_COUNT };
+#define COLS 6
+static const struct list_def {
+    const char *line, *tap, *drag, *bar, *col[COLS];
+    int rows;
+} LISTS[L_COUNT] = {
+    {"pool", "ptap", "pdrag", "pbar", {"row"}, 8},
+    {"model", "mtap", "mdrag", "mbar", {NULL, "mrow", "msize", "mstems", "mlic", "mstat"}, 7}, /* the first is the command a tap sends */
+};
+#define BAR_FRAMES 28 /* in bar.png and bar2.png: nothing, then the places of the handle */
 
 typedef struct {
-    char text[T_COUNT][TXT], row[L_COUNT][ROWS][TXT], playto[24];
-    int on[L_COUNT][ROWS], phase, dl, view, qr, preview;
+    int on;
+    char *cell[COLS]; /* into the text the service sent; NULL when it has no such column */
+} row_t;
+
+typedef struct {
+    char text[T_COUNT][TXT], opt[OPTS][TXT], playto[24], show[TXT];
+    int opt_on[OPTS], e[E_COUNT], preview, n[L_COUNT];
     float progress, dlprogress;
+    row_t *row[L_COUNT];
+    char *buf; /* what the rows point into */
 } view_t;
 
 /* a preview: 16-bit stereo at 44.1 kHz. The worker loads it, the audio thread plays it and hands the old one back. */
@@ -45,12 +75,30 @@ typedef struct {
     int16_t pcm[];
 } clip_t;
 
+/* A finger on a list. MPC tells when it comes down on a row (tap) and how far it has moved since (drag), but not when it
+ * lifts. So a touch is a tap unless the finger moves soon after. */
+typedef struct {
+    int list, row;      /* of the tap that waits; row < 0: none */
+    long long down;     /* when */
+    int dragging;
+    float at;           /* how far the finger is, in rows */
+    long long moved;    /* when it last moved */
+    float from, speed;  /* the place at the start of the measurement, and rows a second */
+    long long since;
+} finger_t;
+#define TAP_MS 200     /* how long a tap waits for a movement */
+#define SLOP 0.15f     /* rows a finger may shake without scrolling */
+#define DRAG_ROWS 20.0f /* rows for the whole range of the parameter: TALL in tools/touch_rows.py */
+#define LIFT_MS 70     /* no movement for this long: the finger has lifted, or rests */
+
 typedef struct {
     pthread_mutex_t mu;
     pthread_t th;
     int started, quit;
     unsigned rev;
     view_t v;
+    float top[L_COUNT];
+    finger_t finger;
     int sock;
     char id[24]; /* tells this instance's previews from another's */
     clip_t *_Atomic next, *_Atomic dead;
@@ -58,21 +106,28 @@ typedef struct {
     atomic_int stop, playing;
 } st_t;
 
-static const char *PHASES[] = {"model", "ready", "work", "done", "saved", "error"};
-static const char *DLS[] = {"unknown", "none", "part", "busy", "installed", "used", "sure"};
-#define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
-
-/* "row3" or "row3_on" (with sep "_": "row_3"): which list, which row; rest is what follows the number */
-static int list_key(const char *k, const char *sep, int *row, const char **rest) {
-    for (int l = 0; l < L_COUNT; l++) {
-        size_t n = strlen(LISTS[l]), m = strlen(sep);
-        if (strncmp(k, LISTS[l], n) || strncmp(k + n, sep, m) || k[n + m] < '1' || k[n + m] >= '1' + ROWS) continue;
-        *row = k[n + m] - '1';
-        *rest = k + n + m + 1;
-        return l;
-    }
-    return -1;
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
+
+/* "msize_3" is column msize, row 2; rest is what follows the number. -1 when key isn't name_<number>. */
+static int row_key(const char *key, const char *name, const char **rest) {
+    size_t n = strlen(name);
+    if (strncmp(key, name, n) || key[n] != '_' || key[n + 1] < '1' || key[n + 1] > '9') return -1;
+    *rest = key + n + 2;
+    return key[n + 1] - '1';
+}
+
+static float max_top(const st_t *s, int l) { return s->v.n[l] > LISTS[l].rows ? (float)(s->v.n[l] - LISTS[l].rows) : 0; }
+
+static void scroll_to(st_t *s, int l, float top) {
+    float m = max_top(s, l);
+    s->top[l] = top < 0 ? 0 : top > m ? m : top;
+}
+
+static int first_row(const st_t *s, int l) { return (int)(s->top[l] + 0.5f); }
 
 static void send_cmd(st_t *s, const char *c) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
@@ -109,31 +164,61 @@ static void put(char *d, const char *v) {
     d[n] = 0;
 }
 
+static void add_row(view_t *v, int l, char *e) {
+    row_t r = {.on = *e == '1'};
+    for (int c = 0; c < COLS && (e = strchr(e, '\t')); c++) {
+        *e++ = 0;
+        r.cell[c] = e;
+    }
+    if (v->n[l] >= MAXROWS) return;
+    if (v->n[l] % 64 == 0) {
+        row_t *more = realloc(v->row[l], (v->n[l] + 64) * sizeof r);
+        if (!more) return;
+        v->row[l] = more;
+    }
+    v->row[l][v->n[l]++] = r;
+}
+
+/* reads the service's lines; the rows keep pointing into b */
 static void parse(char *b, view_t *v) {
     char *save = NULL;
+    v->buf = b;
     for (char *l = strtok_r(b, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         char *e = strchr(l, '=');
         if (!e) continue;
         *e++ = 0;
+        for (int i = 0; i < L_COUNT; i++) if (!strcmp(l, LISTS[i].line)) add_row(v, i, e);
         for (int i = 0; i < T_COUNT; i++) if (!strcmp(l, TEXTS[i])) put(v->text[i], e);
+        for (int i = 0; i < E_COUNT; i++) if (!strcmp(l, ENUMS[i]))
+            for (int k = 0; k < COUNT(WORDS[i]) && WORDS[i][k]; k++) if (!strcmp(e, WORDS[i][k])) v->e[i] = k;
         if (!strcmp(l, "progress")) v->progress = strtof(e, NULL);
         else if (!strcmp(l, "dlprogress")) v->dlprogress = strtof(e, NULL);
         else if (!strcmp(l, "preview")) v->preview = atoi(e);
-        else if (!strcmp(l, "view")) v->view = atoi(e);
-        else if (!strcmp(l, "qr")) v->qr = atoi(e);
         else if (!strcmp(l, "playto")) snprintf(v->playto, sizeof v->playto, "%s", e);
-        else if (!strcmp(l, "dl")) {
-            for (int i = 0; i < COUNT(DLS); i++) if (!strcmp(e, DLS[i])) v->dl = i;
-        } else if (!strcmp(l, "phase")) {
-            for (int i = 0; i < 6; i++) if (!strcmp(e, PHASES[i])) v->phase = i;
-        } else {
-            int i;
-            const char *rest;
-            int k = list_key(l, "", &i, &rest);
-            if (k >= 0 && !*rest) put(v->row[k][i], e);
-            else if (k >= 0 && !strcmp(rest, "_on")) v->on[k][i] = *e == '1';
+        else if (!strcmp(l, "show")) put(v->show, e);
+        else if (!strncmp(l, "opt", 3) && l[3] >= '1' && l[3] < '1' + OPTS) {
+            if (!l[4]) put(v->opt[l[3] - '1'], e);
+            else v->opt_on[l[3] - '1'] = *e == '1';
         }
     }
+}
+
+static void free_view(view_t *v) {
+    for (int l = 0; l < L_COUNT; l++) free(v->row[l]);
+    free(v->buf);
+}
+
+static char *read_state(void) {
+    struct stat st;
+    char *b = NULL;
+    int fd = open(RUN_DIR "/state", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    if (!fstat(fd, &st) && st.st_size > 0 && st.st_size < 8 << 20 && (b = malloc(st.st_size + 1))) {
+        ssize_t n = read(fd, b, st.st_size);
+        b[n > 0 ? n : 0] = 0;
+    }
+    close(fd);
+    return b;
 }
 
 static clip_t *load_clip(void) {
@@ -166,42 +251,101 @@ static void follow_preview(st_t *s, const view_t *v, int *was) {
     } else atomic_store(&s->stop, 1);
 }
 
+/* takes over what the service says; s->mu is held */
+static void show_view(st_t *s, view_t *v) {
+    char shown[TXT];
+    strcpy(shown, s->v.show);
+    free_view(&s->v);
+    s->v = *v;
+    for (int l = 0; l < L_COUNT; l++) scroll_to(s, l, s->top[l]);
+    if (strcmp(shown, v->show)) { /* turn to a sample that has just come in, once it is in the list */
+        int i = 0;
+        while (i < v->n[L_POOL] && strcmp(v->row[L_POOL][i].cell[0] ? v->row[L_POOL][i].cell[0] : "", v->show)) i++;
+        if (i == v->n[L_POOL]) strcpy(s->v.show, shown);
+        else if (i < first_row(s, L_POOL) || i >= first_row(s, L_POOL) + LISTS[L_POOL].rows) scroll_to(s, L_POOL, i);
+    }
+    s->rev++;
+}
+
+/* a tap that no movement followed */
+static void settle_tap(st_t *s, long long now) {
+    char c[CMD] = "";
+    pthread_mutex_lock(&s->mu);
+    finger_t *f = &s->finger;
+    if (f->row >= 0 && now - f->down >= TAP_MS) {
+        int i = first_row(s, f->list) + f->row;
+        if (i < s->v.n[f->list]) {
+            if (f->list == L_POOL) snprintf(c, sizeof c, "row %d", i + 1);
+            else if (s->v.row[f->list][i].cell[0]) snprintf(c, sizeof c, "%s", s->v.row[f->list][i].cell[0]);
+        }
+        f->row = -1;
+    }
+    pthread_mutex_unlock(&s->mu);
+    if (*c) send_cmd(s, c);
+}
+
+/* lets a list run on after a flick */
+static void coast(st_t *s, long long now, long long ms) {
+    pthread_mutex_lock(&s->mu);
+    finger_t *f = &s->finger;
+    if (f->speed != 0 && now - f->moved > LIFT_MS) {
+        float was = s->top[f->list];
+        scroll_to(s, f->list, was + f->speed * ms / 1000);
+        f->speed *= powf(0.08f, ms / 1000.0f);
+        if (fabsf(f->speed) < 2 || s->top[f->list] == was) f->speed = 0;
+        s->rev++;
+    }
+    pthread_mutex_unlock(&s->mu);
+}
+
 static void *worker(void *p) {
     st_t *s = p;
     int since = 1000, tries = 0, preview = -1, played = 0;
+    char *was = NULL;
+    long long before = now_ms();
     for (;;) {
         pthread_mutex_lock(&s->mu);
         int quit = s->quit;
         pthread_mutex_unlock(&s->mu);
-        if (quit) return NULL;
-        if (++since >= 20) { /* every 3 s */
+        if (quit) break;
+        long long now = now_ms();
+        settle_tap(s, now);
+        coast(s, now, now - before);
+        before = now;
+        if (++since >= 60) { /* every 3 s */
             since = 0;
             if (service_up(s)) tries = 0;
             else if (tries++ < 3) start_service();
         }
-        view_t v;
-        memset(&v, 0, sizeof v);
-        char b[16384];
-        int fd = open(RUN_DIR "/state", O_RDONLY | O_CLOEXEC);
-        ssize_t n = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
-        if (fd >= 0) close(fd);
-        if (n > 0) {
-            b[n] = 0;
+        char *b = read_state();
+        if (!b && (b = malloc(200)))
+            snprintf(b, 200, "phase=error\nstatus=%s\nact=hidden\n", tries > 3 ? "The stemmer service didn't start" : "Starting");
+        int playing = atomic_load(&s->playing), news = b && (!was || strcmp(b, was));
+        if (news) {
+            free(was);
+            was = strdup(b);
+            view_t v;
+            memset(&v, 0, sizeof v);
             parse(b, &v);
-        } else {
-            v.phase = 5;
-            strcpy(v.text[T_STATUS], tries > 3 ? "The stemmer service didn't start" : "Starting");
+            b = NULL;
+            pthread_mutex_lock(&s->mu);
+            show_view(s, &v);
+            pthread_mutex_unlock(&s->mu);
         }
-        if (preview < 0) preview = v.preview; /* one that was playing before this instance existed */
-        follow_preview(s, &v, &preview);
-        int playing = atomic_load(&s->playing);
-        pthread_mutex_lock(&s->mu);
-        if (memcmp(&v, &s->v, sizeof v) || playing != played) { s->v = v; s->rev++; }
+        free(b);
+        if (preview < 0) preview = s->v.preview; /* one that was playing before this instance existed */
+        follow_preview(s, &s->v, &preview);
+        if (playing != played) {
+            pthread_mutex_lock(&s->mu);
+            s->rev++;
+            pthread_mutex_unlock(&s->mu);
+        }
         played = playing;
-        pthread_mutex_unlock(&s->mu);
-        struct timespec t = {0, 150000000};
+        struct timespec t = {0, 50000000};
         nanosleep(&t, NULL);
     }
+    free(was);
+    return NULL;
 }
 
 static void *create(const char *d) {
@@ -209,7 +353,8 @@ static void *create(const char *d) {
     st_t *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     pthread_mutex_init(&s->mu, NULL);
-    s->v.phase = 5;
+    s->v.e[E_PHASE] = 5;
+    s->finger.row = -1;
     strcpy(s->v.text[T_STATUS], "Starting");
     static atomic_int count;
     snprintf(s->id, sizeof s->id, "%d-%d", (int)getpid(), atomic_fetch_add(&count, 1));
@@ -236,6 +381,7 @@ static void destroy(void *i) {
     free(atomic_load(&s->next));
     free(atomic_load(&s->dead));
     free(s->cur);
+    free_view(&s->v);
     pthread_mutex_destroy(&s->mu);
     free(s);
 }
@@ -243,23 +389,61 @@ static void destroy(void *i) {
 static void midi(void *i, const uint8_t *m, int n) { (void)i, (void)m, (void)n; }
 
 /* buttons that send their own name */
-static const char *PLAIN[] = {"start", "cancel", "download", "use", "remove", "keep", "delete"};
-static const char *TAPPED[] = {"prev", "next", "mprev", "mnext", "play", "halt", "addpool"};
+static const char *PLAIN[] = {"start", "cancel", "download", "use", "remove", "keep", "delete", "back"};
+static const char *TAPPED[] = {"play", "halt", "addpool"};
+
+static void tap(st_t *s, int l, int row) {
+    long long now = now_ms();
+    pthread_mutex_lock(&s->mu);
+    finger_t *f = &s->finger;
+    int running = f->speed != 0; /* a touch stops it, and does nothing else */
+    memset(f, 0, sizeof *f);
+    f->list = l;
+    f->row = running ? -1 : row;
+    f->down = f->since = now;
+    pthread_mutex_unlock(&s->mu);
+}
+
+static void drag(st_t *s, int l, float at) {
+    long long now = now_ms();
+    pthread_mutex_lock(&s->mu);
+    finger_t *f = &s->finger;
+    if (!f->dragging && fabsf(at) > SLOP) {
+        f->dragging = 1;
+        f->row = -1;
+        f->at = f->from = at > 0 ? SLOP : -SLOP;
+    }
+    if (f->dragging && f->list == l) {
+        if (now - f->since > 100) { /* measure the speed over the last tenth of a second or so */
+            f->since = f->moved > f->since ? f->moved : now;
+            f->from = f->at;
+        }
+        scroll_to(s, l, s->top[l] + at - f->at);
+        f->at = at;
+        f->moved = now;
+        float v = (at - f->from) * 1000 / (now - f->since > 30 ? now - f->since : 30);
+        f->speed = fabsf(v) < 6 ? 0 : v > 60 ? 60 : v < -60 ? -60 : v;
+        s->rev++;
+    }
+    pthread_mutex_unlock(&s->mu);
+}
 
 static void set_param(void *inst, const char *key, const char *val) {
     st_t *s = inst;
     char c[48];
-    int i;
     const char *rest;
-    if (!strcmp(key, "view")) {
-        snprintf(c, sizeof c, "view %d", atoi(val));
-        send_cmd(s, c);
+    float v = strtof(val, NULL);
+    for (int l = 0; l < L_COUNT; l++) {
+        int i = row_key(key, LISTS[l].tap, &rest);
+        if (i >= 0) tap(s, l, i);
+        else if (!strcmp(key, LISTS[l].drag)) drag(s, l, (v - 0.5f) * DRAG_ROWS);
+        else continue;
         return;
     }
-    if (atof(val) < 0.5) return; /* the rest are taps */
-    int l = list_key(key, "_", &i, &rest);
-    if (l >= 0) {
-        snprintf(c, sizeof c, "%s %d", TAPS[l], i + 1);
+    if (v < 0.5f) return; /* the rest are taps */
+    int i = row_key(key, "opt", &rest);
+    if (i >= 0) {
+        snprintf(c, sizeof c, "opt %d", i + 1);
         send_cmd(s, c);
     } else if (!strcmp(key, "play")) {
         snprintf(c, sizeof c, "play %s", s->id);
@@ -268,38 +452,46 @@ static void set_param(void *inst, const char *key, const char *val) {
         atomic_store(&s->stop, 1);
         send_cmd(s, "stop");
     } else if (!strcmp(key, "addpool")) send_cmd(s, "pool");
-    else if (!strcmp(key, "prev")) send_cmd(s, "page -1");
-    else if (!strcmp(key, "next")) send_cmd(s, "page 1");
-    else if (!strcmp(key, "mprev")) send_cmd(s, "mpage -1");
-    else if (!strcmp(key, "mnext")) send_cmd(s, "mpage 1");
     else for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) send_cmd(s, key);
+}
+
+static float bar(const st_t *s, int l) {
+    float m = max_top(s, l);
+    return m > 0 ? (1 + s->top[l] / m * (BAR_FRAMES - 2)) / (BAR_FRAMES - 1) : 0;
 }
 
 static int get_param(void *inst, const char *key, char *b, int n) {
     st_t *s = inst;
-    int r = 0;
+    int r = 0, i;
+    const char *t = NULL, *rest;
     pthread_mutex_lock(&s->mu);
     const view_t *v = &s->v;
-    const char *t = NULL;
     if (!strcmp(key, "display_rev")) r = snprintf(b, n, "%u", s->rev);
-    else if (!strcmp(key, "view")) r = snprintf(b, n, "%d", v->view);
-    else if (!strcmp(key, "qr")) r = snprintf(b, n, "%.4f", (float)v->qr / PAGES);
-    else if (!strcmp(key, "phase")) r = snprintf(b, n, "%d", v->phase);
     else if (!strcmp(key, "progress")) r = snprintf(b, n, "%.4f", v->progress);
     else if (!strcmp(key, "dlprogress")) r = snprintf(b, n, "%.4f", v->dlprogress);
-    else if (!strcmp(key, "dl")) r = snprintf(b, n, "%d", v->dl);
     else if (!strcmp(key, "playing")) r = snprintf(b, n, "%d", atomic_load(&s->playing));
-    else {
-        int i;
-        const char *rest;
-        int l = list_key(key, "_", &i, &rest);
-        if (l >= 0 && !*rest) t = v->row[l][i];
-        else if (l >= 0 && !strcmp(rest, "_on")) r = snprintf(b, n, "%d", v->on[l][i]);
+    else if ((i = row_key(key, "opt", &rest)) >= 0 && i < OPTS) {
+        if (!*rest) t = v->opt[i];
+        else if (!strcmp(rest, "_on")) r = snprintf(b, n, "%d", v->opt_on[i]);
+    } else {
         for (i = 0; i < T_COUNT; i++) if (!strcmp(key, TEXTS[i])) t = v->text[i];
+        for (i = 0; i < E_COUNT; i++) if (!strcmp(key, ENUMS[i])) r = snprintf(b, n, "%d", v->e[i]);
         for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) r = snprintf(b, n, "0");
         for (i = 0; i < COUNT(TAPPED); i++) if (!strcmp(key, TAPPED[i])) r = snprintf(b, n, "0");
+        for (int l = 0; l < L_COUNT; l++) {
+            const struct list_def *d = &LISTS[l];
+            if (row_key(key, d->tap, &rest) >= 0 || !strcmp(key, d->drag)) r = snprintf(b, n, "0.5");
+            if (!strcmp(key, d->bar)) r = snprintf(b, n, "%.4f", bar(s, l));
+            for (int c = 0; c < COLS; c++) {
+                if (!d->col[c] || (i = row_key(key, d->col[c], &rest)) < 0) continue;
+                i += first_row(s, l);
+                const row_t *w = i < v->n[l] ? &v->row[l][i] : NULL;
+                if (!*rest) t = w && w->cell[c] ? w->cell[c] : "";
+                else if (!strcmp(rest, "_on")) r = snprintf(b, n, "%d", w && w->on);
+            }
+        }
     }
-    if (t) r = snprintf(b, n, "%s", *t ? t : " ");
+    if (t) r = snprintf(b, n, "%.*s", TXT - 1, *t ? t : " ");
     pthread_mutex_unlock(&s->mu);
     return r;
 }

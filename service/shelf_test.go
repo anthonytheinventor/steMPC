@@ -73,7 +73,7 @@ func TestToF16(t *testing.T) {
 func TestCatalogue(t *testing.T) {
 	top, ids := 0, map[string]bool{}
 	for _, m := range models {
-		if m.ID == "" || ids[m.ID] || m.Name == "" || m.About == "" || m.Licence == "" || m.Size == 0 || len(m.SHA256) != 64 || len(m.Rev) != 40 || m.QR < 1 {
+		if m.ID == "" || ids[m.ID] || m.Name == "" || m.About == "" || m.Licence == "" || m.Size == 0 || len(m.SHA256) != 64 || len(m.Rev) != 40 {
 			t.Error("incomplete", m)
 		}
 		ids[m.ID] = true
@@ -88,8 +88,8 @@ func TestCatalogue(t *testing.T) {
 			t.Error(m.url())
 		}
 	}
-	if top < 3 || top > rows {
-		t.Error(top, "recommended")
+	if top != 4 {
+		t.Error(top, "listed first")
 	}
 }
 
@@ -147,27 +147,26 @@ func TestOwnModel(t *testing.T) {
 		http.ServeContent(w, r, "m", time.Time{}, bytes.NewReader(body))
 	}))
 	defer srv.Close()
-	s.command("view 2")
+	s.command("open add")
 	list := filepath.Join(music, "Samples", "steMPC", ownFile)
-	if b, err := os.ReadFile(list); err != nil || string(b) != ownHelp || !s.says("dl=unknown") || !s.says("mname=Add your own") {
+	if b, err := os.ReadFile(list); err != nil || string(b) != ownHelp || !s.says("mview=help") || !s.says("act=hidden") || !s.says("dfile="+list[1:]) {
 		t.Fatal(err, s.last)
 	}
 	s.command("download") // nothing there: ignored
 	link := "https://huggingface.co/a/b/resolve/main/x-BF16.gguf = Vocals, Music"
 	os.WriteFile(list, []byte(ownHelp+"\r\n"+link+"\r\n"), 0644)
 	s.mu.Lock()
-	s.view = viewTop
 	s.readLinks()
 	s.models[1].URL = srv.URL + "/hub"
 	s.mu.Unlock()
-	s.command("view 2")
-	waitFor(t, s, "the look-up", func() bool { return s.says("dl=none") })
-	if m := s.looked(); m.Rev != "abc" || m.Size != int64(len(body)) || m.Rest != "Music" || !s.says("mabout=Vocals, Music") {
+	s.command("open " + s.models[1].ID)
+	waitFor(t, s, "the look-up", func() bool { return s.says("act=none") })
+	if m := s.looked(); m.Rev != "abc" || m.Size != int64(len(body)) || m.Rest != "Music" || !s.says("dstems=Vocals, Music") {
 		t.Fatal(m, s.last)
 	}
 	s.command("download")
-	waitFor(t, s, "the download", func() bool { return s.says("dl=used") && s.cancel == nil })
-	if !s.says("opt1=Vocals + music") || !s.says("opt4=") || !s.says("mrow1=x-BF16  (in use)") {
+	waitFor(t, s, "the download", func() bool { return s.says("act=used") && s.cancel == nil })
+	if !s.says("opt1=Vocals + music") || !s.says("opt4=") || !strings.Contains(s.last, "\tx-BF16\t0 MB\t2\tSee its page\tSelected\n") {
 		t.Fatal(s.last)
 	}
 	// as after a restart
@@ -188,57 +187,74 @@ func TestOwnModel(t *testing.T) {
 		t.Fatal(s.status, s.detail) // the engine took all of it, so nothing is left over
 	}
 	s.command("delete") // not asked for yet
-	if !s.says("dl=used") {
+	if !s.says("act=used") {
 		t.Fatal(s.last)
 	}
 	s.command("remove")
-	if !s.says("dl=sure") {
+	if !s.says("act=sure") {
 		t.Fatal(s.last)
 	}
 	s.command("keep")
 	s.command("remove")
 	s.command("delete")
-	if !s.says("dl=none") || s.model().ID != "sw6" || !s.says("opt2=4 stems") {
+	if !s.says("act=none") || s.model().ID != "sw6" || !s.says("opt2=4 stems") {
 		t.Fatal(s.last)
 	}
 	if l, _ := filepath.Glob(filepath.Join(s.modelDir(), "*.gguf*")); len(l) != 1 {
 		t.Fatal(l)
 	}
-	s.command("view 0")
-	s.command("model 1")
+	s.command("open sw6")
 	s.command("remove")
 	s.command("delete")
-	if s.phase != "model" || !s.says("dl=none") {
+	if s.phase != "model" || !s.says("act=none") {
 		t.Fatal(s.phase, s.last)
 	}
 }
 
-func TestShelfPages(t *testing.T) {
+func TestModelList(t *testing.T) {
 	s, _ := newTestService(t)
 	s.used, s.look = "", "" // the first start
 	s.loadModels()
 	s.publish()
-	if s.used != "sw6" || !s.says("dl=used") || !s.says("mrow1=BS-RoFormer SW  (in use)") {
+	if s.used != "sw6" || !s.says("suse=BS-RoFormer SW") || !s.says("scount=1") || !s.says("mview=list") || !s.says("act=hidden") {
 		t.Fatal(s.last)
 	}
-	s.models = models
-	s.command("view 1")
-	s.command("mpage 1")
-	s.command("model 2")
-	if s.looked().ID != models[rows+1].ID || !s.says("mpage=2 / 8") || !s.says("mrow2_on=1") {
+	s.models[0].Top = true
+	s.models = append(s.models[:1:1], models[1:]...)
+	count := func() int { return strings.Count("\n"+s.last, "\nmodel=") }
+	s.publish()
+	if count() != 5 || !strings.Contains(s.last, "\nmodel=1\topen sw6\tBS-RoFormer SW\t") || !s.says("model=0\tmore\tView 58 more") {
+		t.Fatal(count(), s.last)
+	}
+	other := models[20] // an installed one joins the first four
+	os.WriteFile(other.path(s.modelDir()), nil, 0644)
+	os.Truncate(other.path(s.modelDir()), other.Size)
+	s.publish()
+	if count() != 6 || !strings.Contains(s.last, "\topen "+other.ID+"\t") || !strings.Contains(s.last, "\tInstalled\n") || !s.says("scount=2") {
+		t.Fatal(count(), s.last)
+	}
+	s.command("more")
+	if count() != len(models)+2 || !s.says("model=0\topen add\tAdd your own model") || !s.says("model=0\tmore\tShow fewer") {
+		t.Fatal(count(), s.last)
+	}
+	s.command("open " + other.ID)
+	if !s.says("mview=detail") || !s.says("act=installed") || !s.says("dname="+other.Name) {
 		t.Fatal(s.last)
 	}
-	s.command("mpage -1")
-	s.command("mpage -1")
-	if s.mtop != 0 || s.looked().ID != models[rows+1].ID {
-		t.Fatal(s.mtop)
+	s.command("use")
+	if s.used != other.ID || !s.says("act=used") {
+		t.Fatal(s.used, s.last)
 	}
+	s.command("open nonsense")
+	s.command("open " + models[2].ID)
 	s.command("use") // not installed
-	if s.used != "sw6" {
-		t.Fatal(s.used)
+	if s.used != other.ID || !s.says("act=none") {
+		t.Fatal(s.used, s.last)
 	}
-	if len(s.last) > 6000 {
-		t.Fatal("more than the plugin reads: ", len(s.last))
+	s.command("back")
+	s.command("more")
+	if !s.says("mview=list") || !s.says("act=hidden") || count() != 6 {
+		t.Fatal(s.last)
 	}
 }
 

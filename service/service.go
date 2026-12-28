@@ -22,8 +22,7 @@ type service struct {
 	script   string // the controller script's folder in MPC's Devices folder
 	shelf
 	pool      []poolSample
-	top       int    // the list's first row
-	focus     string // turn to this sample's page when it shows up
+	focus     string // the plugin scrolls to this sample when it shows up
 	finding   int    // number of the last search for a file
 	drives    func() []string
 	stems     []made // of the last split; kept across restarts
@@ -76,6 +75,15 @@ func (s *service) settle() {
 	}
 }
 
+// row writes one line of a list for the plugin: is it lit, then its columns.
+func row(o *strings.Builder, list string, on bool, cells ...string) {
+	fmt.Fprintf(o, "%s=%d", list, map[bool]int{true: 1}[on])
+	for _, c := range cells {
+		o.WriteString("\t" + clean(c))
+	}
+	o.WriteByte('\n')
+}
+
 func (s *service) publish() {
 	var o strings.Builder
 	put := func(k, v string) { fmt.Fprintf(&o, "%s=%s\n", k, clean(v)) }
@@ -85,9 +93,9 @@ func (s *service) publish() {
 	put("progress", fmt.Sprintf("%.3f", s.prog))
 	put("preview", strconv.Itoa(s.preview))
 	put("playto", s.playTo)
-	s.putModels(put)
+	s.putModels(put, &o)
 	put("path", s.poolTitle())
-	put("page", fmt.Sprintf("%d / %d", s.top/rows+1, max(1, (len(s.pool)+rows-1)/rows)))
+	put("show", s.focus)
 	name, about := "Nothing picked", ""
 	if s.sample != "" {
 		name = s.name
@@ -95,16 +103,8 @@ func (s *service) publish() {
 	}
 	put("sample", name)
 	put("about", about)
-	for i := 0; i < rows; i++ {
-		row, on := "", "0"
-		if j := s.top + i; j < len(s.pool) {
-			row = s.pool[j].name
-			if row == s.name {
-				on = "1"
-			}
-		}
-		put(fmt.Sprintf("row%d", i+1), row)
-		put(fmt.Sprintf("row%d_on", i+1), on)
+	for _, p := range s.pool {
+		row(&o, "pool", p.name == s.name, p.name)
 	}
 	if o.String() == s.last {
 		return
@@ -130,14 +130,11 @@ func (s *service) command(c string) {
 		n, _ = strconv.Atoi(arg)
 	}
 	switch f[0] {
-	case "page":
-		s.page(n)
+	case "more":
+		s.showMore()
 		return
-	case "mpage":
-		s.turn(n)
-		return
-	case "view":
-		s.see(n)
+	case "back":
+		s.open, s.sure = false, false
 		return
 	case "stop":
 		s.preview = 0
@@ -161,8 +158,8 @@ func (s *service) command(c string) {
 		if n > 0 && n <= len(s.model().splits()) {
 			s.split = n - 1
 		}
-	case "model":
-		s.lookAt(n - 1)
+	case "open":
+		s.lookAt(strings.TrimPrefix(c, "open "))
 	case "use":
 		s.useModel(s.looked())
 	case "remove", "keep", "delete":

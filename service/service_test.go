@@ -424,18 +424,13 @@ func TestPoolList(t *testing.T) {
 		many = append(many, fmt.Sprintf("S%d", i))
 	}
 	s.focus = "S17"
-	pool(many...) // another project, and a page to turn to
-	if s.sample != "" || s.name != "" || s.top != 16 {
-		t.Fatal(s.sample, s.name, s.top)
-	}
-	s.command("page 1")
-	s.command("page -1")
-	if s.top != 8 {
-		t.Fatal(s.top)
+	pool(many...) // another project, and a sample to scroll to
+	if s.sample != "" || s.name != "" || !strings.Contains(s.last, "show=S17\n") || strings.Count(s.last, "pool=0\t") != 20 {
+		t.Fatal(s.sample, s.name, s.last)
 	}
 	pool()
-	if s.top != 0 || !strings.Contains(s.poolTitle(), "empty") {
-		t.Fatal(s.top, s.poolTitle())
+	if !strings.Contains(s.poolTitle(), "No samples") {
+		t.Fatal(s.poolTitle())
 	}
 }
 

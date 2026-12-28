@@ -127,7 +127,7 @@ func main() {
 			os.Exit(0)
 		}
 	}()
-	b := make([]byte, 256)
+	b := make([]byte, 1024)
 	for {
 		n, _, err := conn.ReadFrom(b)
 		if err != nil {

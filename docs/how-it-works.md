@@ -55,3 +55,7 @@ When the stems would clip, all of them are turned down by the same amount, so th
 | 1 minute sample, 6 stems | 3.9 min |
 | Engine memory | about 750 MB for 15 s, 1 GB for 1 minute |
 | Highest temperature | 81 °C, for both |
+
+**Lists on the screen.** The service sends whole lists; the plugin keeps the place and fills the rows that are visible. MPC reports a touch
+only when it starts, so a press counts as a tap when the finger hasn't moved after a fifth of a second. `tools/touch_rows.py` makes the
+invisible rows for this out of the screen builder's sliders. `tools/shot.py` and `tools/touch.c` take real screenshots of an MPC and touch it.

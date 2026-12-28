@@ -20,18 +20,12 @@ import (
 	"time"
 )
 
-const (
-	viewTop = iota
-	viewAll
-	viewOwn
-)
-
 type shelf struct {
 	models   []model // the catalogue, then the user's own
 	used     string  // ids: the one that splits
-	look     string  // and the one the MODELS tab shows
-	view     int
-	mtop     int
+	look     string  // and the one whose details were opened
+	open     bool
+	more     bool // the whole catalogue is listed
 	sure     bool // asking whether to remove it
 	dlBusy   bool
 	dlText   string // progress, or what went wrong
@@ -53,49 +47,45 @@ func (s *service) byID(id string) model {
 
 func (s *service) model() model { return s.byID(s.used) }
 
-// looked is the model on show; an empty one when the list of the user's own is empty.
+// looked is the model whose details are on show; an empty one for how to add your own.
 func (s *service) looked() model {
-	if s.view == viewOwn && len(s.listed()) == 0 {
-		return model{}
+	if s.look == addOwn {
+		return model{ID: addOwn}
 	}
 	return s.byID(s.look)
 }
 
+// listed starts with the first choices and everything that is installed or the user's own. The rest comes with showMore.
 func (s *service) listed() (l []model) {
-	for _, m := range s.models {
-		if s.view == viewAll && m.Link == "" || s.view == viewTop && m.Top || s.view == viewOwn && m.Link != "" {
-			l = append(l, m)
+	short := func(m model) bool { return m.Link != "" || m.installed(s.modelDir()) }
+	for _, want := range []func(model) bool{
+		func(m model) bool { return m.Top },
+		func(m model) bool { return !m.Top && short(m) },
+		func(m model) bool { return s.more && !m.Top && !short(m) },
+	} {
+		for _, m := range s.models {
+			if want(m) {
+				l = append(l, m)
+			}
 		}
 	}
 	return
 }
 
-func (s *service) turn(n int) {
-	if at := s.mtop + n*rows; at >= 0 && at < len(s.listed()) {
-		s.mtop = at
-	}
-}
-
-func (s *service) see(view int) {
-	if view < viewTop || view > viewOwn || view == s.view || s.dlBusy {
-		return
-	}
-	s.view, s.mtop, s.sure, s.dlText = view, 0, false, ""
-	if view == viewOwn {
+func (s *service) showMore() {
+	if s.more = !s.more; s.more {
 		s.readLinks()
-		if l := s.listed(); len(l) > 0 {
-			s.lookAt(0)
-		}
 	}
 }
 
-func (s *service) lookAt(row int) {
-	l := s.listed()
-	if row += s.mtop; row < 0 || row >= len(l) || row >= s.mtop+rows {
+func (s *service) lookAt(id string) {
+	if id == addOwn {
+		s.readLinks()
+	} else if s.byID(id).ID != id {
 		return
 	}
-	s.look, s.sure, s.dlText = l[row].ID, false, ""
-	if m := l[row]; m.Size == 0 && s.checking == "" {
+	s.look, s.open, s.sure, s.dlText = id, true, false, ""
+	if m := s.looked(); m.Link != "" && m.Size == 0 && s.checking == "" {
 		s.checking = m.Link
 		go s.check(m)
 	}
@@ -118,7 +108,7 @@ func (s *service) useModel(m model) {
 func (s *service) discard(what string) {
 	m := s.looked()
 	if what != "delete" {
-		s.sure = what == "remove" && m.ID != ""
+		s.sure = what == "remove" && m.ID != addOwn
 		return
 	}
 	if !s.sure {
@@ -168,6 +158,8 @@ func (s *service) loadModels() {
 	s.pickInstalled()
 	s.look = s.used
 }
+
+const addOwn = "add" // stands for a model where the row that explains it was opened
 
 const ownFile = "My models.txt"
 
@@ -364,10 +356,8 @@ func mb(n int64) string {
 	return fmt.Sprintf("%d MB", (n+5e5)/1e6)
 }
 
-// disk tells how much room the models take, broken-off downloads included, and how much is left.
-func (s *service) disk() string {
-	var used int64
-	n := 0
+// disk tells how many models there are, how much room they take, broken-off downloads included, and how much is left.
+func (s *service) disk() (n int, used, free int64) {
 	l, _ := os.ReadDir(s.modelDir())
 	for _, e := range l {
 		if st, err := e.Info(); err == nil && st.Mode().IsRegular() {
@@ -377,97 +367,121 @@ func (s *service) disk() string {
 			}
 		}
 	}
-	text := fmt.Sprintf("%d models use %s", n, mb(used))
-	if n == 1 {
-		text = "1 model uses " + mb(used)
-	}
 	var fs syscall.Statfs_t
 	if syscall.Statfs(s.dir, &fs) == nil {
-		text += ", " + mb(int64(fs.Bavail)*int64(fs.Bsize)) + " free"
+		free = int64(fs.Bavail) * int64(fs.Bsize)
 	}
-	return text
+	return
 }
 
-func (m model) title() string {
-	if m.By == "" || m.Link != "" {
-		return m.Name
-	}
-	return m.Name + " - " + m.By
-}
-
-func (s *service) putModels(put func(k, v string)) {
-	m, dir := s.looked(), s.modelDir()
-	have := m.installed(dir)
-	_, err := os.Stat(m.path(dir) + ".part")
-	dl := "none"
+// action is what the details page offers for a model.
+func (s *service) action(m model) string {
+	have := m.installed(s.modelDir())
+	_, err := os.Stat(m.path(s.modelDir()) + ".part")
 	switch {
 	case m.Size == 0:
-		dl = "unknown"
+		return "unknown"
 	case s.dlBusy:
-		dl = "busy"
+		return "busy"
 	case s.sure:
-		dl = "sure"
+		return "sure"
 	case have && m.ID == s.used:
-		dl = "used"
+		return "used"
 	case have:
-		dl = "installed"
+		return "installed"
 	case err == nil:
-		dl = "part"
+		return "part"
 	}
-	put("dl", dl)
+	return "none"
+}
+
+// terms puts a licence into words: short for the list, and what to watch out for.
+func (m model) terms() (short, note string) {
+	switch {
+	case m.Link != "":
+		return "See its page", "Check its page before you release music made with it"
+	case strings.HasPrefix(m.Licence, "non-commercial"):
+		return "Non-commercial", "Not for music you sell"
+	case m.Licence == "none stated":
+		return "None stated", "Ask the author before you release music made with it"
+	}
+	return m.Licence, "An open license"
+}
+
+func (s *service) putModels(put func(k, v string), o *strings.Builder) {
+	n, used, free := s.disk()
+	inUse := "None"
+	if s.model().installed(s.modelDir()) {
+		inUse = s.model().Name
+	}
+	put("suse", inUse)
+	put("scount", fmt.Sprint(n))
+	put("sused", mb(used))
+	put("sfree", mb(free))
+
+	m, act := s.looked(), "hidden"
+	view := "list"
+	if s.open && m.ID == addOwn {
+		view = "help"
+	} else if s.open {
+		view, act = "detail", s.action(m)
+	}
+	put("mview", view)
 	text := s.dlText
 	if text == "" {
-		text = map[string]string{"unknown": "", "used": "In use", "installed": "Installed", "sure": "Remove this model?", "part": "Not finished", "none": "Not installed"}[dl]
+		text = map[string]string{"sure": "Remove this model?", "part": "Download not finished"}[act]
 	}
 	if m.Link != "" && s.checking == m.Link {
 		text = "Looking it up"
 	}
 	put("dltext", text)
 	put("dlprogress", fmt.Sprintf("%.3f", s.dlProg))
-	put("view", fmt.Sprint(s.view))
-	put("mdisk", s.disk())
-	put("qr", fmt.Sprint(m.QR))
-	if m.ID == "" {
-		put("mname", "Add your own")
-		put("mabout", "Put Hugging Face links in this file, one per line:")
-		put("mby", strings.TrimPrefix(s.ownPath(), "/"))
-		put("mlicence", "Then open this list again")
+	put("act", act)
+	if m.ID == addOwn {
+		put("dfile", strings.TrimPrefix(strings.TrimPrefix(s.ownPath(), "/nvme"), "/"))
 	} else {
-		put("mname", m.Name)
-		put("mabout", m.About)
-		if m.By == "" {
-			put("mby", "Author unknown")
-		} else {
-			put("mby", "By "+m.By)
-		}
-		size := ""
+		short, note := m.terms()
+		put("dname", m.Name)
+		put("dabout", m.About)
+		put("dstems", strings.Join(m.names(), ", "))
 		if m.Size > 0 {
-			size = mb(m.Size) + ".  "
+			put("dsize", mb(m.Size))
 		}
-		put("mlicence", size+"Licence: "+m.Licence)
-		put("mlink", "huggingface.co/"+m.Repo)
+		put("dlicence", short)
+		put("dnote", note)
+		by := m.By
+		if by == "" {
+			by = "Unknown"
+		}
+		put("dby", by)
+		put("dlink", "huggingface.co/"+m.Repo)
 	}
+
 	l := s.listed()
-	put("mpage", fmt.Sprintf("%d / %d", s.mtop/rows+1, max(1, (len(l)+rows-1)/rows)))
-	for i := 0; i < rows; i++ {
-		row, on := "", "0"
-		if j := s.mtop + i; j < len(l) {
-			row = l[j].title()
-			switch {
-			case !l[j].installed(dir):
-			case l[j].ID == s.used:
-				row += "  (in use)"
-			default:
-				row += "  (installed)"
-			}
-			if l[j].ID == m.ID {
-				on = "1"
-			}
+	for _, m := range l {
+		size, stems := "", ""
+		if m.Size > 0 {
+			size, stems = mb(m.Size), fmt.Sprint(len(m.names()))
 		}
-		put(fmt.Sprintf("mrow%d", i+1), row)
-		put(fmt.Sprintf("mrow%d_on", i+1), on)
+		short, _ := m.terms()
+		state := ""
+		switch {
+		case !m.installed(s.modelDir()):
+		case m.ID == s.used:
+			state = "Selected"
+		default:
+			state = "Installed"
+		}
+		row(o, "model", state == "Selected", "open "+m.ID, m.Name, size, stems, short, state)
 	}
-	put("umodel", s.model().title())
+	if s.more {
+		row(o, "model", false, "open "+addOwn, "Add your own model")
+		row(o, "model", false, "more", "Show fewer")
+	} else {
+		row(o, "model", false, "more", fmt.Sprintf("View %d more", len(s.models)-len(l)))
+	}
+
+	put("umodel", s.model().Name)
 	sp := s.model().splits()
 	for i := 0; i < maxSplits; i++ {
 		name, on := "", "0"

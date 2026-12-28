@@ -1,11 +1,8 @@
-# Writes service/catalog.json, the models steMPC offers, and plugin/qr.png, the codes for their pages.
-#   uv run --with segno --with pillow tools/models.py
+# Writes service/catalog.json, the models steMPC offers.  python tools/models.py
 # It asks Hugging Face for each file's size and checksum and pins the repository's current revision. Only models that
 # BSRoformer.cpp can run are here. What each model puts out was taken from its author's config (instruments and
 # target_instrument); check that for anything added, or the stems get the wrong names.
-import io, json, pathlib, re, urllib.request
-import segno
-from PIL import Image
+import collections, json, pathlib, re, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LAIN, CHEN, SW = "lainlives/MelBand_BS_Roformers-GGUF", "chenmozhijin/BSRoformer-GGUF", "studio409/BSRoformer-SW-6Stem-GGUF"
@@ -106,30 +103,22 @@ order = {"": 0, "vocals": 1, "both": 2, "music": 3, "lead": 4, "lead2": 4}
 kind = {tuple(v[0]): k for k, v in KINDS.items()}
 L.sort(key=lambda m: (order.get(kind.get(tuple(m["stems"]), ""), 5)))
 
-pages = [SW, CHEN, LAIN]
 info = {}
-for r in pages:
+for r in (SW, CHEN, LAIN):
     q = urllib.request.Request(f"https://huggingface.co/api/models/{r}?blobs=true", headers={"User-Agent": "stempc"})
     info[r] = json.load(urllib.request.urlopen(q, timeout=30))
 for m in L:
     d = info[m["repo"]]
     f = next(s for s in d["siblings"] if s["rfilename"] == m["file"])
-    m.update(rev=d["sha"], size=f["size"], sha256=f["lfs"]["sha256"], qr=pages.index(m["repo"]) + 1)
+    m.update(rev=d["sha"], size=f["size"], sha256=f["lfs"]["sha256"])
     if m["id"] in TOP:
         m["top"] = True
+names = collections.Counter(m["name"] for m in L)
+for m in L:
+    if names[m["name"]] > 1:
+        m["name"] += " by " + m["by"]
+assert len({m["name"] for m in L}) == len(L)
 assert len({m["id"] for m in L}) == len(L) and all(re.fullmatch(r"[a-z0-9-]+", m["id"]) for m in L)
 (ROOT / "service/catalog.json").write_text("[\n" + ",\n".join(json.dumps(m, ensure_ascii=False) for m in L) + "\n]\n")
 
-W = 210
-strip = Image.new("RGBA", (W, W * (len(pages) + 1)), (0, 0, 0, 0))
-for i, r in enumerate(pages, 1):
-    b = io.BytesIO()
-    q = segno.make(f"https://huggingface.co/{r}", error="m", micro=False)
-    n = q.symbol_size(border=3)[0]
-    q.save(b, kind="png", scale=W // n, border=3)
-    c = Image.open(b).convert("RGBA")
-    card = Image.new("RGBA", (W, W), "white")
-    card.paste(c, ((W - c.width) // 2, (W - c.height) // 2))
-    strip.paste(card, (0, W * i))
-strip.save(ROOT / "plugin/qr.png")
-print(len(L), "models,", len(pages), "pages")
+print(len(L), "models")

@@ -35,9 +35,12 @@ echo "built build/stemmerd ($VERSION)"
 
 [tasks."build:plugin"]
 description = "Build the plugin and its screen artwork (Docker)"
-sources = ["plugin/*"]
+sources = ["plugin/*", "tools/touch_rows.py"]
 outputs = ["plugin/build/aarch64/stempc.so"]
-run = 'bash "$(tools/openmpc.sh)/tools/build_port.sh" plugin/vst.json aarch64'
+run = '''
+bash "$(tools/openmpc.sh)/tools/build_port.sh" plugin/vst.json aarch64
+python tools/touch_rows.py "plugin/build/skin/Pragmatic Idealist - VST - steMPC/Plugin Skins"
+'''
 
 [tasks.preview]
 description = "Draw the plugin's screen to tmp/page_*.png, one picture per state (Docker)"

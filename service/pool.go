@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-const rows = 8
-
 // poolSample is a sample in the project. MPC tells its name and length, not where its file is; findFile looks for that.
 type poolSample struct {
 	name   string
@@ -67,14 +65,8 @@ func (s *service) readPool() {
 			l[i].path = k.path
 			picked = picked || p.name == s.name
 		}
-		if p.name == s.focus {
-			s.top, s.focus = i/rows*rows, ""
-		}
 	}
 	s.pool = l
-	if s.top >= len(l) {
-		s.top = 0
-	}
 	if !picked && s.sample != "" && s.cancel == nil { // another project
 		s.sample, s.name, s.preview = "", "", 0
 		if s.phase == "ready" || s.phase == "error" {
@@ -83,16 +75,9 @@ func (s *service) readPool() {
 	}
 }
 
-func (s *service) page(n int) {
-	if t := s.top + n*rows; t >= 0 && t < len(s.pool) {
-		s.top = t
-	}
-}
-
-// pick chooses the sample in a row of the list; s.mu is held.
-func (s *service) pick(row int) {
-	i := s.top + row
-	if row < 0 || row >= rows || i >= len(s.pool) {
+// pick chooses a sample of the list; s.mu is held.
+func (s *service) pick(i int) {
+	if i < 0 || i >= len(s.pool) {
 		return
 	}
 	p := s.pool[i]
@@ -238,13 +223,16 @@ func stemsFolder(sample string, drives []string) string {
 func (s *service) poolTitle() string {
 	switch {
 	case s.link < 0:
-		return "Restart MPC once to see the sample pool"
+		return "Restart MPC once to see your samples"
 	case s.link == 0:
 		return "Reading the sample pool"
 	case len(s.pool) == 0:
-		return "The sample pool is empty. Add a sample to the project first."
+		return "No samples yet. Add one to the project."
 	}
-	return fmt.Sprintf("Sample pool: %d", len(s.pool))
+	if len(s.pool) == 1 {
+		return "1 sample"
+	}
+	return fmt.Sprintf("%d samples", len(s.pool))
 }
 
 // natLess sorts "take 2" before "take 10".

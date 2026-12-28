@@ -1,10 +1,13 @@
 /* The plugin's audio: the track passes through untouched, a preview plays on top once, and stops without a click.
+ * Its lists: which rows are on the screen, and what a tap, a drag and a flick do.
  * Runs as root in a container, with files standing in for the service. */
 #include "engine.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define N 128
@@ -29,6 +32,78 @@ static int playing(void *p) {
 static int wait_playing(void *p, int want) {
     for (int i = 0; i < 300 && playing(p) != want; i++) usleep(10000);
     return playing(p) == want;
+}
+
+static const char *get(void *p, const char *key) {
+    static char b[256];
+    b[0] = 0;
+    E->get_param(p, key, b, sizeof b);
+    return b;
+}
+
+static int first(void *p) { return atoi(get(p, "mrow_1") + 1); }
+
+/* a finger moves by so many rows in so many steps of 10 ms */
+static void move(void *p, float rows, int steps) {
+    char v[16];
+    for (int i = 1; i <= steps; i++) {
+        snprintf(v, sizeof v, "%.4f", 0.5f + rows / 20 * i / steps);
+        E->set_param(p, "mdrag", v);
+        usleep(10000);
+    }
+}
+
+/* the command the plugin sent last, or "" */
+static const char *sent(int sock) {
+    static char b[512];
+    ssize_t n;
+    b[0] = 0;
+    usleep(500000);
+    while ((n = recv(sock, b, sizeof b - 1, MSG_DONTWAIT)) > 0) {
+        b[n] = 0;
+        if (!strncmp(b, "hello", 5)) b[0] = 0;
+    }
+    return b;
+}
+
+static void lists(void *p) {
+    struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = "/run/stempc/cmd.sock"};
+    int sock = socket(AF_UNIX, SOCK_DGRAM, 0);
+    CHECK(!bind(sock, (void *)&a, sizeof a));
+    FILE *f = fopen("/run/stempc/state.new", "w");
+    fprintf(f, "phase=ready\nmview=list\n");
+    for (int i = 0; i < 40; i++) fprintf(f, "model=%d\topen m%d\tM%d\t%d MB\t2\tMIT\t\n", i == 1, i, i, i * 10);
+    for (int i = 0; i < 3; i++) fprintf(f, "pool=0\tS%d\n", i);
+    fclose(f);
+    rename("/run/stempc/state.new", "/run/stempc/state");
+    for (int i = 0; i < 300 && strcmp(get(p, "mrow_1"), "M0"); i++) usleep(10000);
+    CHECK(!strcmp(get(p, "mrow_7"), "M6") && !strcmp(get(p, "msize_7"), "60 MB") && !strcmp(get(p, "mlic_1"), "MIT"));
+    CHECK(!strcmp(get(p, "mrow_2_on"), "1") && !strcmp(get(p, "mrow_1_on"), "0"));
+    CHECK(!strcmp(get(p, "row_3"), "S2") && !strcmp(get(p, "row_4"), " ") && atof(get(p, "pbar")) == 0 && atof(get(p, "mbar")) > 0);
+    sent(sock);
+
+    E->set_param(p, "mtap_3", "1");
+    move(p, 0.1f, 2); /* a finger is never quite still */
+    CHECK(!strcmp(sent(sock), "open m2") && first(p) == 0);
+    E->set_param(p, "ptap_2", "1");
+    CHECK(!strcmp(sent(sock), "row 2"));
+    E->set_param(p, "ptap_8", "1"); /* an empty row */
+    CHECK(!*sent(sock));
+
+    E->set_param(p, "mtap_7", "1");
+    move(p, 5.15f, 120); /* slowly: the list stays under the finger, and nothing is opened */
+    CHECK(!*sent(sock) && first(p) == 5);
+    E->set_param(p, "mtap_1", "1");
+    move(p, -9, 120);
+    CHECK(!*sent(sock) && first(p) == 0); /* no further than the start */
+    E->set_param(p, "mtap_7", "1");
+    move(p, 5.15f, 10); /* a flick runs on */
+    CHECK(!*sent(sock) && first(p) > 7);
+    E->set_param(p, "mtap_7", "1"); /* and a touch stops it, without opening anything */
+    usleep(150000);
+    int at = first(p);
+    CHECK(!*sent(sock) && first(p) == at);
+    close(sock);
 }
 
 int main(void) {
@@ -73,6 +148,7 @@ int main(void) {
     state(6, "someone-else");
     usleep(500000);
     CHECK(!playing(p));
+    lists(p);
     E->destroy(p);
     puts("preview test: all passed");
     return 0;

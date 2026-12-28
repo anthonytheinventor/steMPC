@@ -27,7 +27,7 @@ bass, vocals with less of the band left behind. And you wait about as long for i
 
 - **Six ways to split.** 6 stems, 4 stems, vocals + music, or just the drums, the bass or the vocals.
 - **Pick your model.** 62 to choose from: all-round stems, vocals, instrumentals, lead and backing vocals, de-reverb, denoise. Start
-  with a recommended one, browse them all, or add your own from a link.
+  with one of the first four, browse them all, or add your own from a link.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
 - **Listen first, listen after.** Preview a sample before you split it, and every stem when it's done.
 - **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
@@ -61,21 +61,21 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 
 ## Models
 
-The **MODELS** tab shows what each model does, who made it, its size and its licence, with a code that opens its Hugging Face page on
-your phone. It also shows how much room your models take and how much is left. Press **USE** to switch between the ones you have, and
-**REMOVE** to get the room back.
+The **MODELS** tab lists the models with their size, number of stems and license. At the top it says which one is selected, how much
+room your models take and how much is left. Tap a model to see what it does, who made it and where it comes from. Press **INSTALL** to
+download it, **SELECT** to split with it, and **REMOVE** to get the room back.
 
-| Recommended | Gives | Size | Licence |
+| Model | Gives | Size | Licence |
 |---|---|---|---|
 | BS-RoFormer SW | drums, bass, vocals, guitar, piano, other | 350 MB | none stated |
 | BS-RoFormer Vocals, by anvuew | vocals, music | 102 MB | GPL-3.0 |
 | Mel-Band Kim, by Kimberley Jensen | vocals, music | 457 MB | MIT |
 | De-Reverb, by anvuew | the dry sound, the reverb | 181 MB | GPL-3.0 |
 
-**VIEW ALL** lists every model we found that steMPC's engine can run. Most models on Hugging Face are of other kinds, and can't.
+**View more** at the end of the list shows every model we found that steMPC's engine can run. Most models on Hugging Face are of other kinds, and can't.
 
-**Your own model:** open **MY MODELS** once. That makes the file `Samples/steMPC/My models.txt` on the internal drive. Put a Hugging Face
-link in it, one per line, and open MY MODELS again. The link has to lead to a BS-RoFormer or Mel-Band RoFormer file for BSRoformer.cpp
+**Your own model:** tap **View more**, then **Add your own model** at the end of the list. That makes the file `Samples/steMPC/My models.txt` on the internal drive. Put a Hugging Face
+link in it, one per line, and open that page again. The link has to lead to a BS-RoFormer or Mel-Band RoFormer file for BSRoformer.cpp
 that ends in `.gguf`, in its FP16 or BF16 version. You can name its stems: `<link> = Vocals, Music`.
 
 > [!IMPORTANT]

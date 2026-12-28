@@ -13,7 +13,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 - Works on the project's sample pool: pick a sample, get its stems back there. Preview any of them.
 - Percent done and time left, measured during the split.
 - Splits: 6 stems, 4 stems, vocal and music, or just the drums, bass or vocals.
-- 62 models, 4 of them recommended, and your own from a Hugging Face link. Each with its size, licence and page. Switch, remove, and see
+- 62 models in one list, and your own from a Hugging Face link. Each with its size, stems, license and web page. Switch, remove, and see
   the disk space they take.
 - Finished stems are added to the project's sample pool, and saved in `Samples/steMPC`.
 - ADD TO POOL for stems made before MPC was restarted.

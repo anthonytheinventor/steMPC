@@ -16,9 +16,21 @@
    "automatable": false
   },
   {
-   "key": "dl",
-   "name": "Model",
+   "key": "mview",
+   "name": "Models view",
    "options": [
+    "list",
+    "detail",
+    "help"
+   ],
+   "default": "list",
+   "automatable": false
+  },
+  {
+   "key": "act",
+   "name": "Model action",
+   "options": [
+    "hidden",
     "unknown",
     "none",
     "part",
@@ -27,7 +39,7 @@
     "used",
     "sure"
    ],
-   "default": "unknown",
+   "default": "hidden",
    "automatable": false
   },
   {
@@ -57,6 +69,38 @@
    "automatable": false
   },
   {
+   "key": "pbar",
+   "name": "Samples position",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "mbar",
+   "name": "Models position",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "pdrag",
+   "name": "Scroll samples",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mdrag",
+   "name": "Scroll models",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
    "key": "status",
    "name": "Status",
    "type": "readout",
@@ -72,14 +116,7 @@
   },
   {
    "key": "path",
-   "name": "Folder",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "page",
-   "name": "Page",
+   "name": "Pool",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -99,6 +136,13 @@
    "automatable": false
   },
   {
+   "key": "umodel",
+   "name": "Model in use",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
    "key": "dltext",
    "name": "Download",
    "type": "readout",
@@ -106,188 +150,148 @@
    "automatable": false
   },
   {
-   "key": "mname",
+   "key": "suse",
+   "name": "Selected model",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "scount",
+   "name": "Models installed",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "sused",
+   "name": "Space used",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "sfree",
+   "name": "Space free",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "dname",
    "name": "Model name",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "mabout",
+   "key": "dabout",
+   "name": "Model purpose",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "dstems",
    "name": "Model stems",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "mlicence",
+   "key": "dsize",
+   "name": "Model size",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "dlicence",
    "name": "Model licence",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "row_1",
-   "name": "Row 1",
+   "key": "dnote",
+   "name": "Licence note",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "row_2",
-   "name": "Row 2",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_3",
-   "name": "Row 3",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_4",
-   "name": "Row 4",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_5",
-   "name": "Row 5",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_6",
-   "name": "Row 6",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_7",
-   "name": "Row 7",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "row_8",
-   "name": "Row 8",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "prev",
-   "name": "Previous page",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "next",
-   "name": "Next page",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "play",
-   "name": "Play",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "halt",
-   "name": "Stop",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "start",
-   "name": "Start",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "cancel",
-   "name": "Cancel",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "addpool",
-   "name": "Add to pool",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "download",
-   "name": "Download",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "view",
-   "name": "Models shown",
-   "options": [
-    "Recommended",
-    "View all",
-    "My models"
-   ],
-   "default": "Recommended",
-   "automatable": false
-  },
-  {
-   "key": "qr",
-   "name": "Model page",
-   "min": 0.0,
-   "max": 1.0,
-   "default": 0.0,
-   "automatable": false
-  },
-  {
-   "key": "mby",
+   "key": "dby",
    "name": "Model author",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "mlink",
-   "name": "Model link",
+   "key": "dlink",
+   "name": "Model page",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "mdisk",
-   "name": "Disk space",
+   "key": "dfile",
+   "name": "Own models file",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "mpage",
-   "name": "Models page",
+   "key": "row_1",
+   "name": "Sample 1",
    "type": "readout",
    "display": "string",
    "automatable": false
   },
   {
-   "key": "umodel",
-   "name": "Model in use",
+   "key": "row_2",
+   "name": "Sample 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_3",
+   "name": "Sample 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_4",
+   "name": "Sample 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_5",
+   "name": "Sample 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_6",
+   "name": "Sample 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_7",
+   "name": "Sample 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "row_8",
+   "name": "Sample 8",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -342,8 +346,197 @@
    "automatable": false
   },
   {
-   "key": "mrow_8",
-   "name": "Model 8",
+   "key": "msize_1",
+   "name": "Size 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize_2",
+   "name": "Size 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize_3",
+   "name": "Size 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize_4",
+   "name": "Size 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize_5",
+   "name": "Size 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize_6",
+   "name": "Size 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize_7",
+   "name": "Size 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_1",
+   "name": "Stems 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_2",
+   "name": "Stems 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_3",
+   "name": "Stems 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_4",
+   "name": "Stems 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_5",
+   "name": "Stems 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_6",
+   "name": "Stems 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstems_7",
+   "name": "Stems 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_1",
+   "name": "Licence 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_2",
+   "name": "Licence 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_3",
+   "name": "Licence 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_4",
+   "name": "Licence 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_5",
+   "name": "Licence 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_6",
+   "name": "Licence 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlic_7",
+   "name": "Licence 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_1",
+   "name": "State 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_2",
+   "name": "State 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_3",
+   "name": "State 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_4",
+   "name": "State 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_5",
+   "name": "State 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_6",
+   "name": "State 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mstat_7",
+   "name": "State 7",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -391,22 +584,170 @@
    "automatable": false
   },
   {
-   "key": "mprev",
-   "name": "Previous models",
+   "key": "ptap_1",
+   "name": "Touch sample 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_2",
+   "name": "Touch sample 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_3",
+   "name": "Touch sample 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_4",
+   "name": "Touch sample 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_5",
+   "name": "Touch sample 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_6",
+   "name": "Touch sample 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_7",
+   "name": "Touch sample 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "ptap_8",
+   "name": "Touch sample 8",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_1",
+   "name": "Touch model 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_2",
+   "name": "Touch model 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_3",
+   "name": "Touch model 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_4",
+   "name": "Touch model 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_5",
+   "name": "Touch model 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_6",
+   "name": "Touch model 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "mtap_7",
+   "name": "Touch model 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "play",
+   "name": "Play",
    "type": "trigger",
    "momentary": true,
    "automatable": false
   },
   {
-   "key": "mnext",
-   "name": "Next models",
+   "key": "halt",
+   "name": "Stop",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "start",
+   "name": "Start",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "cancel",
+   "name": "Cancel",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "addpool",
+   "name": "Add to pool",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "download",
+   "name": "Install",
    "type": "trigger",
    "momentary": true,
    "automatable": false
   },
   {
    "key": "use",
-   "name": "Use model",
+   "name": "Select model",
    "type": "trigger",
    "momentary": true,
    "automatable": false
@@ -428,6 +769,13 @@
   {
    "key": "delete",
    "name": "Delete model",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "back",
+   "name": "Back",
    "type": "trigger",
    "momentary": true,
    "automatable": false

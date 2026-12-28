@@ -25,8 +25,7 @@ type model struct {
 	Size                          int64
 	Stems                         []string // the engine's output order
 	Rest, About, Licence          string
-	Top                           bool   // recommended
-	QR                            int    // the page's picture in the plugin's strip, 0 = none
+	Top                           bool   // listed first
 	Link                          string // as written in the user's list, for a model of their own
 }
 
