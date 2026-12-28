@@ -4,7 +4,7 @@
 
 <p align="center">For the MPC Live III and other Gen2 MPCs on MPC OS 3.11 · <a href="CHANGELOG.md">changelog</a></p>
 
-<p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the project's sample pool on the left, six stem buttons and SPLIT on the right"></p>
+<p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
 
 ## Why steMPC?
 
@@ -31,11 +31,11 @@ sample, switch whenever you like, and keep the one that sounds best to you.
 
 - **Take only what you need.** Switch each stem on or off: drums, bass, vocals, guitar, piano, other.
 - **Pick your model.** 62 to choose from: all-round stems, vocals, instrumentals, lead and backing vocals, de-reverb, denoise. Start
-  with one of the first four, browse them all.
+  with one of the four it shows first, or browse them all.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
-- **Listen first, listen after.** Preview a sample before you split it, and every stem when it's done.
-- **Keeps things together.** Stems sit under the sample they came from. Fold them away, and sort by name or length.
-- **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
+- **Listen first, listen after.** Turn on AUDITION and every sample or stem you tap plays.
+- **Keeps things together.** Stems sit under the sample they came from. Fold them away with the arrow, and sort by name or length.
+- **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on, each with its own icon in the list.
 - **Always know where you are.** Percent done and time left, measured on your MPC as it works. Cancel whenever you like.
 - **Yours to keep.** The stems are 24-bit WAVs, also kept in `Samples/steMPC` on the sample's drive. Your original is never changed.
 - **Private.** Your samples never leave the MPC.
@@ -52,7 +52,8 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 1. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, **External Plugin Support** and
    **Unverified Controller Scripts**. MPC saves its settings when it shuts down cleanly, so turn the MPC off with its power
    button and on again.
-2. Download `steMPC-<version>-mpc-aarch64.zip` from the [latest release](https://github.com/jhirn/steMPC/releases/latest) and unzip it. Copy the folder `portable/Pragmatic Idealist - VST - steMPC` into `VST2 Plugins`
+2. Download `steMPC-<version>-mpc-aarch64.zip` from the [latest release](https://github.com/jhirn/steMPC/releases/latest) and
+   unzip it. Copy the folder `portable/Pragmatic Idealist - VST - steMPC` into `VST2 Plugins`
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
 3. Add **steMPC** as an insert effect on any track. A drum or keygroup track is a natural home. The track's own sound passes
    through unchanged.
@@ -64,16 +65,16 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 
 1. Load a sample into your project, the way you always do. It shows up in steMPC's list.
 2. Pick it, switch on the stems you want, press **SPLIT**.
-3. The stems appear in the pool, and in the list. With **AUDITION** on, tap one to hear it. Or go straight to your pads.
+3. The stems appear in the pool, and in the list. With **AUDITION** on, tap one to hear it, and again to stop.
+   Or go straight to your pads.
 
 ## Models
 
-<p align="center"><img src="docs/screenshots/models.png" width="760" alt="The MODELS screen: each model with its size, number of stems and license"></p>
+<p align="center"><img src="docs/screenshots/models.png" width="760" alt="The MODELS screen: each model with its size, stems, license, and a Get, Select or Selected button"></p>
 
 The **MODELS** tab lists the models with their size, number of stems and license. At the top it says which one is selected, how much
-room your models take and how much is left. The one in use says **Selected** in
-green. Tap **Get** to download a model and **Select** to split with it. Tap anywhere else on its row to see what it does, who made it and
-where it comes from, and to remove it.
+room your models take and how much is left. The one in use says **Selected** in green. Tap **Get** to download a model and **Select**
+to split with it. Tap anywhere else on its row to see what it does, who made it and where it comes from, and to remove it.
 
 | Model | Gives | Size | License |
 |---|---|---|---|
@@ -82,9 +83,9 @@ where it comes from, and to remove it.
 | Mel-Band Kim, by Kimberley Jensen | vocals, music | 457 MB | MIT |
 | De-Reverb, by anvuew | the dry sound, the reverb | 181 MB | GPL-3.0 |
 
-Tap a column's header to sort by it, and again to turn the order round. **View more** at the end of the list shows every model we found that steMPC's engine can run. Most models on Hugging Face are of
-other kinds, and can't. That goes for the 4-stem ones and those with more than 6 stems we found too: they are only out there in a format the
-engine doesn't read.
+Tap a column's header to sort by it, and again to turn the order round. **View more** at the end of the list shows the rest. steMPC's
+engine reads RoFormer models in the GGUF format. The 4-stem models we found on Hugging Face, and those for more than 6 instruments, are only
+there as PyTorch files, which it can't read.
 
 > [!IMPORTANT]
 > The models are made by others and downloaded from Hugging Face, not from us. Some are for non-commercial use only, and many state no
@@ -95,7 +96,7 @@ engine doesn't read.
 - **Not for use while you play.** A split uses the MPC's four fast cores, and stops playback when it starts.
 - Longer samples take longer: one minute of audio took about 4 minutes on a Live III. Every split takes the same time, however
   many stems you ask for. The models we timed took about the same.
-- WAV files up to 6 minutes, at any sample rate. Stems are 44.1 kHz. Silent stems are left out.
+- WAV files up to 6 minutes, at any sample rate. Stems are 44.1 kHz. Silent stems are left out, and the screen says which.
 - AUDITION plays the first minute of a sample, through the track steMPC is on.
 
 ## If something goes wrong
@@ -105,10 +106,9 @@ engine doesn't read.
 | Restart MPC once | Check **Unverified Controller Scripts** (step 1 of Install), then restart the MPC |
 | N stems saved, not in the pool yet | The split worked. Press ADD TO POOL, after a restart if it asks for one |
 | No file found for a sample | Save the project in MPC, then pick it again. steMPC finds a sample by its name, and doesn't search the big `Expansions` libraries |
-| Stop playback first | Stop the sequence and press SPLIT again |
+| Stop playback first | Stop the sequence and press TRY AGAIN |
 | Not enough free memory | Close other plugins or use a shorter sample |
-| Download failed | Check the network and press DOWNLOAD again; it carries on where it stopped |
-| This version is too compressed | Your link leads to a Q8, Q5 or Q4 file. Use the FP16 or BF16 one |
+| Download failed | Check the network and tap **Try again** or **Resume**; it carries on where it stopped |
 
 The service's log: `journalctl -u stempc`.
 
@@ -132,7 +132,7 @@ Gen1 MPCs are not planned: they have a 32-bit CPU and 2 GB of memory.
 
 Building, testing and how it works inside: [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/how-it-works.md](docs/how-it-works.md).
 
-## Credits and licences
+## Credits and licenses
 
 steMPC's own code is [MIT](LICENSE). It builds on:
 
