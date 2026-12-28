@@ -17,7 +17,7 @@
 <table>
 <tr>
 <td><img src="docs/screenshots/models.png" alt="The MODELS screen: each model with its size, stems, license, and a Get, Select or Selected button"></td>
-<td><img src="docs/screenshots/splitting.png" alt="A split at 36%, with 11 seconds left and a cancel button"></td>
+<td><img src="docs/screenshots/splitting.png" alt="Denoise splitting a sample into Clean and Noise, at 36% with 29 seconds left"></td>
 </tr>
 </table>
 
