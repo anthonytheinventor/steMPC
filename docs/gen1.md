@@ -1,0 +1,89 @@
+# Porting to Gen1: what we know
+
+steMPC only runs on Gen2 MPCs. This is for anyone who wants to try Gen1: what we did, what worked, what didn't, and what nobody has tried.
+Times are from an MPC Live III. **Nothing here has run on a Gen1 MPC.**
+
+## What we did, and what worked
+
+A 4-second chunk of audio went from 21.0 s to 13.4 s. A 15-second sample takes 54 s.
+
+- **Pinning one thread to each fast core.** Without it, two threads sometimes shared a core and everything waited for them. Using all eight cores was far
+  slower (185 s for a chunk), because the fast ones wait for the slow ones.
+- **Our own matrix multiplication** in 16-bit float NEON, with data packed to fit the cache. Attention runs through it too: 1.8 to 3.9 times faster.
+- **A NEON version of GELU**, which ggml ran one number at a time: 3 times faster.
+- **4-second chunks with a 0.33 s crossfade.** The usual 50% overlap took 134 s for the 15-second sample. No overlap left clicks at the joins.
+
+It isn't fully streamed: the engine keeps the whole input and every finished stem in memory until the end. Peak is about 750 MB for 15 seconds, 1 GB for a
+minute.
+
+## What didn't work: the GPU
+
+- Mesa's open-source Vulkan driver (PanVK) runs on the Live III's Mali-G610, so no driver had to be written.
+- ggml's matrix shader ran out of registers and crashed the job by using up the driver's memory. A small shader of our own fixed that.
+- In 16-bit float the results were wrong. We never found out why.
+- In 32-bit float they were right, but slower than the CPU: 198 ms against 52 for a feed-forward step, 348 against 181 for attention. Only GELU was faster.
+- We stopped there, without timing a full chunk.
+
+Gen1's Mali-T760 has no Vulkan driver in Mesa at all, only OpenGL ES 3.1 and OpenCL ([table](https://docs.mesa3d.org/drivers/panfrost.html)).
+
+## What changes on Gen1
+
+- **None of our fast code applies.** It needs 16-bit float maths and 32 vector registers. The Cortex-A17 has neither: 16 registers, 32-bit float only.
+- **About 2 GB of memory**, shared with MPC.
+- **The engine and the service build for it unchanged.** Under emulation on a Mac, one second of audio gave practically the same stems as the 64-bit build. That says
+  nothing about speed.
+- **Expect minutes, not seconds.** The 6-stem model needs about 1,290 billion operations per chunk. If each core does one 4-wide multiply-add per cycle
+  (not confirmed), a 15-second sample can't take less than about 1.5 minutes, and real code will be well above that.
+
+## What we haven't tried
+
+Roughly in the order we would:
+
+1. Timing the plain build on a real Gen1 MPC. One number would tell us a lot.
+2. ggml's `llamafile/sgemm.cpp` assumes 32 registers on any ARM chip with NEON. Gen1 has 16. It's a one-line change.
+3. NEON softmax and GELU for 32-bit. ggml only has them for 64-bit, so Gen1 does them one number at a time.
+4. A matrix kernel in NEON or assembly for the A17, in 32-bit float. 12×4 fits its 16 registers. This is where most of the time goes.
+5. Packing the model's weights once at load, not on every call.
+6. Writing stems to disk as chunks finish, to save memory.
+7. 8-bit models. Half the size, and close to the original in a test on a Mac. We haven't timed one on an MPC with pinned threads.
+8. A smaller model. The ones we tried all take about as long, whatever their file size. Asking for fewer stems doesn't help either.
+9. On Gen2: the NPU, or sharing work between CPU and GPU.
+
+## For your coding agent
+
+```yaml
+task: make the separation engine run well on armv7 (RK3288, 4x Cortex-A17 1.8 GHz, NEON, VFPv4, 16 Q registers, no fp16 arithmetic, no dotprod, ~2 GB)
+status: builds unmodified; stems match the 64-bit build under QEMU; no device timings
+files:
+  build.sh: fetches pinned BSRoformer.cpp and ggml into build/, applies patches/, cross-compiles with zig
+  patches/ggml.patch: bsr_fast.h (pack, kern 24x8, gemm, attn, gelu_erf), hooks, BSR_PIN, BSR_THREADS, Vulkan experiment
+  patches/bsroformer.patch: BSR_XFADE crossfade
+  build/engine/src/inference.cpp: ProcessOverlapAddPipelined (chunks, overlap-add, buffers to stream)
+  build/engine/src/model.cpp: graph and tensor shapes
+  service/job.go: runEngine (command, BSR_PIN), separate (memory check)
+  service/gguf.go: rejects models that aren't 16-bit
+  bench/opbench.cpp: times and checks single operations; bench/compare_stems.py: compares stems
+build_gen1:
+  - run ./build.sh once, then repeat its cmake steps in a new folder
+  - zig target: arm-linux-gnueabihf.2.31   # toolchain/cc and c++
+  - CMAKE_SYSTEM_PROCESSOR: armv7l         # toolchain/mpc.cmake
+  - flags: -mcpu=cortex_a17 -O3
+  - service: CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build
+run: >
+  BSR_FORCE_CPU=1 BSR_THREADS=4 BSR_PIN=0,1,2,3 BSR_XFADE=14336
+  ./bs_roformer-cli model.gguf in.wav out.wav --chunk-size 176400 --overlap 1   # input: 44.1 kHz stereo
+armv7_today:
+  bsr_fast.h: compiled out (needs __ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+  mul_mat F16xF32: llamafile tinyBLAS<4> in F32; VECTOR_REGISTERS is wrongly 32
+  soft_max, gelu_erf: scalar expf and erff
+cost_per_4s_chunk: 1290 GFLOP; 83% mul_mat with constant weights, 17% attention
+shapes: {frames: 345, bands: 62, dim: 256, ff: 1024, heads: 8, dim_head: 64, layers: 12}
+armv7_notes:
+  - VFMA has no by-element form; VMLA does (Dm in d0-d15)
+  - no vdivq_f32, vaddvq_f32 or vfmaq_laneq_f32
+rules:
+  - keep Gen2 unchanged; guard new code with defined(__ARM_NEON) && !defined(__aarch64__)
+  - engine changes go in patches/; build/ is generated
+  - check results first, then speed; never trust emulated timings
+  - later, for the plugin: job.go pins to cores 4-7, plugin/vst.json only targets aarch64
+```

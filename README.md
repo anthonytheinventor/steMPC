@@ -124,7 +124,7 @@ plugin folder, under `models`.
    - HTDemucs (4 or 6 stems), alone or blended with RoFormer.
    - SCNet or MDX23C, for blends that catch missed transients.
 
-Gen1 MPCs are not planned: they have a 32-bit CPU and 2 GB of memory.
+Gen1 MPCs are not planned: they have a 32-bit CPU and 2 GB of memory. Want to try? [Here is what we know](docs/gen1.md).
 
 ## Contributing
 
