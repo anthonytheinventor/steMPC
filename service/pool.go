@@ -65,6 +65,12 @@ func (s *service) readPool() {
 	for _, p := range s.pool {
 		known[p.name] = p
 	}
+	for n := range known {
+		if !slices.ContainsFunc(l, func(p poolSample) bool { return p.name == n }) {
+			s.again() // maybe one of its stems was taken out
+			break
+		}
+	}
 	picked := false
 	for i, p := range l {
 		if k := known[p.name]; k.frames == p.frames {
@@ -85,9 +91,16 @@ func (s *service) readPool() {
 
 // node is a row of the list: a sample, with the stems made from it under it.
 type node struct {
-	at    int // in s.pool
-	under bool
-	fold  int // 0 nothing under it, 1 closed, 2 open
+	at   int // in s.pool
+	deep int // 1 a stem, 2 a stem of a stem
+	fold int // 0 nothing under it, 1 closed, 2 open
+}
+
+const maxDeep = 2 // stems at this level can't be split
+
+// tooDeep is whether the picked sample is a stem that can't be split further.
+func (s *service) tooDeep() bool {
+	return slices.ContainsFunc(s.tree(), func(n node) bool { return n.deep >= maxDeep && s.pool[n.at].name == s.name })
 }
 
 // tree is the list as it is shown: sorted, stems under their sample, without what is folded away.
@@ -113,23 +126,23 @@ func (s *service) tree() (l []node) {
 			tops = append(tops, i)
 		}
 	}
-	var all func(i int)
-	all = func(i int) { // stems of a stem come right after it, no further in
-		for _, k := range under[i] {
-			l = append(l, node{at: k, under: true})
-			all(k)
+	var add func(i, deep int)
+	add = func(i, deep int) {
+		n := node{at: i, deep: min(deep, maxDeep)} // older projects may have stems further down: they stay at the last level
+		closed := false
+		if under[i] != nil && deep < maxDeep {
+			closed = s.folded[s.pool[i].name]
+			n.fold = map[bool]int{true: 1, false: 2}[closed]
+		}
+		l = append(l, n)
+		if !closed {
+			for _, k := range under[i] {
+				add(k, deep+1)
+			}
 		}
 	}
 	for _, i := range tops {
-		switch {
-		case under[i] == nil:
-			l = append(l, node{at: i})
-		case s.folded[s.pool[i].name]:
-			l = append(l, node{at: i, fold: 1})
-		default:
-			l = append(l, node{at: i, fold: 2})
-			all(i)
-		}
+		add(i, 0)
 	}
 	return
 }
@@ -395,9 +408,9 @@ func (s *service) poolTitle() string {
 	case s.link == 0:
 		return "Reading the sample pool"
 	case len(s.pool) == 0:
-		return "No samples yet. Add one to the project."
+		return "No samples in pool. Add one to the project."
 	}
-	return count(len(s.pool), "sample")
+	return ""
 }
 
 // natLess sorts "take 2" before "take 10".

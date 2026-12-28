@@ -1,6 +1,13 @@
 <h1 align="center">steMPC</h1>
 
-<p align="center">A stem splitter that runs on your MPC. Free and open source.</p>
+<p align="center"><i>pronounced STEM-P-C</i></p>
+
+<p align="center"><b>An advanced stem splitter that runs on your MPC.</b><br>
+Free and open source.</p>
+
+<p align="center"><b>v0.2.0</b> · <a href="https://open-mpc.github.io/#p-stempc"><b>Get it on Open MPC</b></a> · <a href="CHANGELOG.md">changelog</a> · <a href="docs/manual.md">manual</a></p>
+
+<p align="center"><b>Gen2 only</b>, tested on the MPC Live III with MPC OS 3.11</p>
 
 <p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
 
@@ -10,7 +17,7 @@ your project's sample pool, ready to put on pads. It all happens on the MPC, so 
 I made it because I wanted better stems than the MPC makes on its own, and more than four of them. To my ears these are on par with Logic Pro and
 far ahead of the MPC's own stems. It's faster, too: a 15-second sample took 31 seconds on my Live III, and the built-in stems took about 52.
 
-It runs on Gen2 MPCs with MPC OS 3.11. I've only been able to test it on a Live III, so if you have another one,
+I've only been able to test it on a Live III, so if you have another Gen2 MPC,
 [let me know how it goes](https://github.com/jhirn/steMPC/issues).
 
 ## What you can do with it
@@ -27,7 +34,7 @@ download them from inside the plugin, and if one doesn't sound right on a sample
 You can listen to samples and stems without leaving the plugin. Turn on AUDITION and tap one. Stems are listed under the sample they came from, and you
 can fold them away when the list gets long. While it's splitting you see how far along it is and how much time is left, and you can cancel.
 
-<p align="center"><img src="docs/screenshots/splitting.png" width="760" alt="A split at 36%, with 27 seconds left and a cancel button"></p>
+<p align="center"><img src="docs/screenshots/splitting.png" width="760" alt="A split at 36%, with 11 seconds left and a cancel button"></p>
 
 ## Before you install it
 
@@ -66,13 +73,16 @@ If something doesn't work, or you want to know more about the models, the limits
 
 ## What's next
 
-I'd like to put the stems on a new track with pads already assigned, and add a 4-stem model with a clear license.
-I'm also looking into pulling out one instrument at a time, like a sax or a violin, and splitting a drum track into its kick, snare and
-hi-hat. The [roadmap](docs/roadmap.md) has the details. Gen1 isn't
-supported, but [the notes for a port](docs/gen1.md) are there if you want to try it.
+- Pull a single instrument out of a sample, like a sax, a trumpet or a violin
+- Split a drum track into kick, snare, toms, hi-hat and cymbals
+- Put the stems on a new track with pads already assigned
+- A 4-stem model with a clear license
+- Move a stem to the top of the list and rename it, so you can keep splitting it
+
+None of these have a date. The [roadmap](docs/roadmap.md) says how far along each one is. Gen1 isn't supported, but
+[the notes for a port](docs/gen1.md) are there if you want to try it.
 
 If you're curious how it works, read [how it works](docs/how-it-works.md). To build it or change it, start with [CONTRIBUTING](CONTRIBUTING.md).
-What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Credits and licenses
 

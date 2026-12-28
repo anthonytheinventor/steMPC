@@ -22,7 +22,7 @@ violin, organ, electric guitar, congas and so on. We tried some on 20-second exc
    convert, so it should go through the converter we have. The MPC would do it after the download, so we don't host anyone's models.
 2. **Sharing the common part.** About 53 MB was identical in the files we compared. Keeping it once leaves about 25 MB per instrument.
 3. **A time on the MPC.** The models are of a similar size to the ones we run, so a similar time is likely. It hasn't been measured.
-4. **Choosing instruments.** One entry in MODELS with a list of instruments to tick, instead of an entry for each. SPLIT then offers the ones
+4. **Choosing instruments.** One entry under Instruments in MODELS with a list to tick, instead of an entry for each. SPLIT then offers the ones
    you have.
 5. **Several from one sample.** Each instrument is its own run, so three take three times as long. The instruments overlap, so each run works
    on what the last one left, and the parts add up to the sample.
@@ -57,18 +57,24 @@ Two loops isn't much, so more drum tracks come first.
    sound against 12 hasn't been compared.
 5. **Conversion.** The model is a 438 MB PyTorch file and has to become a GGUF file, at about half the size in 16-bit.
 6. **The plugin.** MODELS needs to know which engine a model uses, and SPLIT needs buttons for the drum stems.
+   MODELS would get a Drums button.
 7. **The license.** We haven't found one stated for this model. That has to be settled, or shown clearly in MODELS, before it's offered.
 
 ## Splitting a stem further
 
-Pick the drums stem you already made and split it into its parts. The pool list already shows stems under their sample, so the
-parts could go one level below. It makes the most sense together with drum splitting.
+A stem can be split once more, and its parts go one level below it in the pool list. That's as deep as it goes for now. To go further, you
+could move a stem to the top level and give it a name of its own. It would then be a sample like any other, with two levels
+below it again.
 
 ## More choice in the number of stems
 
-A 4-stem option (vocals, drums, bass and other) next to 2 and 6, from a model with a clear license if we can find one,
-and a clearer label in MODELS for how many stems a model can make.
+A 4-stem option (vocals, drums, bass and other) next to 2 and 6, from a model with a clear license if we can find one.
 
 ## Stems on their own track
 
 Put finished stems on a new track with pads already assigned, so they can be played right away.
+
+## Other models
+
+HTDemucs and SCNet are possible too, alone or blended with what we have. Each needs a second engine, and a blend adds up the time of its models, so
+only if listening tests make a case for it.

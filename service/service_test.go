@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,16 +100,19 @@ func TestTree(t *testing.T) {
 		t.Helper()
 		got := ""
 		for _, n := range s.tree() {
-			got += map[bool]string{true: ">"}[n.under] + s.pool[n.at].name + []string{"", "+", "-"}[n.fold] + "|"
+			got += strings.Repeat(">", n.deep) + s.pool[n.at].name + []string{"", "+", "-"}[n.fold] + "|"
 		}
 		if got != want {
 			t.Error(got)
 		}
 	}
-	is("A-|>A Bass|>A Bass Drums|>A Drums|B Bass|C|")
+	is("A-|>A Bass-|>>A Bass Drums|>A Drums|B Bass|C|")
+	s.fold(1)
+	is("A-|>A Bass+|>A Drums|B Bass|C|")
+	s.fold(1)
 	s.dir = t.TempDir()
 	s.sortBy(7)
-	is("B Bass|C|A-|>A Bass|>A Bass Drums|>A Drums|")
+	is("B Bass|C|A-|>A Bass-|>>A Bass Drums|>A Drums|")
 	s.fold(2)
 	s.fold(0) // nothing under it
 	is("B Bass|C|A+|")
@@ -117,7 +121,14 @@ func TestTree(t *testing.T) {
 	s.fold(0)
 	s.sortBy(6)
 	s.sortBy(6)
-	is("C|B Bass|A-|>A Drums|>A Bass|>A Bass Drums|")
+	is("C|B Bass|A-|>A Drums|>A Bass-|>>A Bass Drums|")
+	s.pool = append(s.pool, poolSample{name: "A Bass Drums Kick", from: "A Bass Drums"}) // from before there was a limit
+	is("C|B Bass|A-|>A Drums|>A Bass-|>>A Bass Drums|>>A Bass Drums Kick|")
+	for name, want := range map[string]bool{"": false, "A": false, "A Bass": false, "A Bass Drums": true, "A Bass Drums Kick": true, "B Bass": false} {
+		if s.name = name; s.tooDeep() != want {
+			t.Error(name, "can be split:", want)
+		}
+	}
 	if (poolSample{frames: 44100 * 8}).length() != "8.0 s" || (poolSample{frames: 44100 * 65}).length() != "1:05" {
 		t.Error("lengths")
 	}
@@ -156,12 +167,12 @@ func TestFoldDrops(t *testing.T) {
 }
 
 func TestModelSort(t *testing.T) {
-	s := service{dir: t.TempDir(), shelf: shelf{models: models, used: "sw6", more: true}}
+	s := service{dir: t.TempDir(), shelf: shelf{models: models, used: "sw6"}}
 	s.loadSettings()
 	in := func(ok func(a, b model) bool) {
 		t.Helper()
 		l := s.listed()
-		for i := 1; i < len(models); i++ {
+		for i := 1; i < len(l); i++ {
 			if !ok(l[i-1], l[i]) {
 				t.Fatal("not sorted", s.ModelSort, l[i-1].Name, l[i].Name)
 			}
@@ -713,9 +724,7 @@ func TestExeNow(t *testing.T) {
 	check(exeSame, "untouched")
 	os.WriteFile(exe, []byte("22"), 0755)
 	check(exeReplaced, "updated")
-	os.Remove(exe)
-	check(exeSame, "half way through an update")
-	os.Remove(d)
+	os.RemoveAll(d)
 	check(exeGone, "uninstalled")
 	os.Remove(filepath.Dir(d))
 	check(exeSame, "drive pulled out")
@@ -729,5 +738,126 @@ func TestRemoveScript(t *testing.T) {
 	s.removeScript()
 	if _, err := os.Stat(s.script); err == nil {
 		t.Fatal("still there")
+	}
+}
+
+func TestUninstalled(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "MPC.settings")
+	old := settingsFiles
+	settingsFiles = []string{f}
+	defer func() { settingsFiles = old }()
+	for text, want := range map[string]bool{
+		`<PROPERTIES><PLUGIN uid="53744d70"/></PROPERTIES>`: false, // an update
+		`<PROPERTIES><PLUGIN uid="1"/></PROPERTIES>`:        true,
+		`<PROPERTIES><PLUGIN uid="1"`:                       false, // half written
+	} {
+		os.WriteFile(f, []byte(text), 0644)
+		if uninstalled() != want {
+			t.Error(text, "should be", want)
+		}
+	}
+	os.Remove(f)
+	if uninstalled() {
+		t.Error("no settings file: not sure, so no")
+	}
+}
+
+func TestStoresAndCleanUp(t *testing.T) {
+	d := t.TempDir()
+	card := filepath.Join(d, "card")
+	os.MkdirAll(card, 0755)
+	attached := []string{card}
+	m := model{ID: "m", Name: "M", Size: 3}
+	s := &service{dir: filepath.Join(d, "plugin"), script: filepath.Join(d, "script"), shelf: shelf{models: []model{m}, used: "m"}}
+	s.drives = func() []string { return attached }
+	os.MkdirAll(s.modelDir(), 0755)
+	if s.place(s.store()) != "Internal" {
+		t.Fatal(s.place(s.store()))
+	}
+	s.nextStore()
+	if s.place(s.store()) != "card" || s.home(m) != filepath.Join(card, driveDir) {
+		t.Fatal(s.place(s.store()), s.home(m))
+	}
+	os.MkdirAll(s.store(), 0755)
+	os.WriteFile(m.path(s.store()), []byte("abc"), 0644)
+	s.nextStore()
+	if s.place(s.store()) != "Internal" || !s.has(m) {
+		t.Fatal("a model is found wherever it is", s.place(s.store()), s.has(m))
+	}
+	s.nextStore()
+	attached = nil
+	if s.place(s.store()) != "Internal" || s.has(m) {
+		t.Fatal("drive pulled out", s.place(s.store()), s.has(m))
+	}
+	s.phase, s.run = "ready", d
+	s.checkDrives()
+	if s.phase != "model" {
+		t.Fatal("its only model went with the drive", s.phase)
+	}
+	attached = []string{card}
+	if s.checkDrives(); s.phase != "ready" || !s.has(m) {
+		t.Fatal("the drive is back", s.phase)
+	}
+	own := filepath.Join(d, driveDir) // on the plugin's own drive, from when steMPC was somewhere else
+	os.MkdirAll(own, 0755)
+	os.Rename(m.path(filepath.Join(card, driveDir)), m.path(own))
+	attached = []string{d}
+	if !s.has(m) || len(s.stores()) != 1 {
+		t.Fatal("not found on the plugin's own drive", s.stores())
+	}
+	os.Rename(m.path(own), m.path(filepath.Join(card, driveDir)))
+	os.Remove(own)
+	attached = []string{card}
+	s.Drive = card
+	if n, used, _ := s.disk(); n != 1 || used != 3 {
+		t.Fatal("space on the drive", n, used)
+	}
+	s.Drive = ""
+	if n, used, _ := s.disk(); n != 1 || used != 0 {
+		t.Fatal("space inside", n, used)
+	}
+	mine := filepath.Join(s.modelDir(), "mine.txt")
+	os.WriteFile(mine, nil, 0644)
+	s.cleanUp()
+	if _, err := os.Stat(filepath.Join(card, driveDir)); err == nil {
+		t.Error("models left on the drive")
+	}
+	if l, _ := os.ReadDir(s.modelDir()); len(l) != 1 {
+		t.Error("only what isn't ours should be left", l)
+	}
+}
+
+// Every kind of stem has a picture of its own, and the lists in Go, C and Python agree.
+func TestIcons(t *testing.T) {
+	art, _ := os.ReadFile("../plugin/make_art.py")
+	var drawn []string
+	for _, m := range regexp.MustCompile(`(?m)^    "(\w+)": '<`).FindAllStringSubmatch(string(art), -1) {
+		drawn = append(drawn, m[1])
+	}
+	if got := strings.ToLower(strings.Join(icons, " ")); got != strings.Join(drawn, " ") {
+		t.Error("make_art.py draws", drawn, "not", got)
+	}
+	c, _ := os.ReadFile("../plugin/engine.c")
+	conf, _ := os.ReadFile("../plugin/layout.conf")
+	if !strings.Contains(string(c), fmt.Sprintf("#define ICONS %d\n", len(icons))) || strings.Count(string(conf), fmt.Sprintf("frames=%d\n", 2*len(icons)+1)) != 13 {
+		t.Error("ICONS in engine.c or frames in layout.conf")
+	}
+	for _, m := range models {
+		for _, n := range m.names() {
+			if !slices.Contains(icons, n) {
+				t.Error("no picture for", n, "of", m.Name)
+			}
+		}
+	}
+}
+
+func TestSplitOffWhenDone(t *testing.T) {
+	s := &service{dir: t.TempDir(), sample: "/x.wav", name: "A", phase: "done", shelf: shelf{models: models, used: "sw6"}}
+	os.MkdirAll(s.modelDir(), 0755)
+	m := s.model()
+	os.WriteFile(m.path(s.modelDir()), nil, 0644)
+	os.Truncate(m.path(s.modelDir()), m.Size)
+	if s.toggle(0); s.phase != "ready" {
+		t.Error("another choice of stems should turn it on again", s.phase)
 	}
 }

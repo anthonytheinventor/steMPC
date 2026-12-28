@@ -55,8 +55,9 @@ for d in list(walk(tui)):
     key = d.get("componentData", {}).get("type") if isinstance(d.get("componentData"), dict) else None
     if key not in sizes:
         continue
-    x, y, _, _ = d["bounds"]["bounds"].split()
-    d["bounds"]["bounds"] = "%s %s %d %d" % (x, y, *sizes[key])
+    x, y, bw, _ = map(int, d["bounds"]["bounds"].split())
+    w, h = sizes[key]  # the builder makes a narrow one wider, around the same middle; what it adds in height is below
+    d["bounds"]["bounds"] = "%d %d %d %d" % (x + (bw - w) // 2, y, w, h)
     m = d["handle remapping"]["map"]
     tap = params[int(m[0]["value"].split()[-1])]
     m.append({"key": "Text", "value": "Parameter %d" % params.index({"m": "mdrag", "p": "pdrag", "o": "odrag"}[tap[0]])})

@@ -31,9 +31,9 @@
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
 enum { T_STATUS, T_DETAIL, T_PATH, T_UMODEL, T_DLTEXT, T_SUSE, T_SCOUNT, T_SUSED, T_SFREE, T_DNAME, T_DABOUT,
-       T_DSTEMS, T_DSIZE, T_DLICENCE, T_DNOTE, T_DBY, T_DLINK, T_COUNT };
+       T_DSTEMS, T_DSIZE, T_DLICENCE, T_DNOTE, T_DBY, T_DLINK, T_STORE, T_DSTORE, T_COUNT };
 static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "umodel", "dltext", "suse", "scount", "sused", "sfree", "dname",
-                                     "dabout", "dstems", "dsize", "dlicence", "dnote", "dby", "dlink"};
+                                     "dabout", "dstems", "dsize", "dlicence", "dnote", "dby", "dlink", "store", "dstore"};
 
 /* parameters that show one of a few things; the service sends the word */
 enum { E_PHASE, E_MVIEW, E_ACT, E_AUDITION, E_COUNT };
@@ -47,14 +47,17 @@ static const char *WORDS[E_COUNT][9] = {
 
 /* The two lists. The service sends all the rows; which of them are on the screen is decided here, so that scrolling is quick.
  * A row is lines of one text per column; the screen has "<column>_1".. for them, and "<tap>_1".. to touch. */
+/* the buttons under the models; the service knows them by number, see groups in service/shelf.go */
+static const char *GROUPS[] = {"All", "Instruments", "Vocals", "Cleanup"};
+
 enum { L_POOL, L_MODEL, L_COUNT };
-#define COLS 8
+#define COLS 9
 static const struct list_def {
     const char *line, *tap, *drag, *bar, *col[COLS];
     int rows;
 } LISTS[L_COUNT] = {
-    {"pool", "ptap", "pdrag", "pbar", {"row", NULL, "sub", NULL, "len"}, 7},
-    {"model", "mtap", "mdrag", "mbar", {NULL, "mrow", "msize", "mstems", "mlic", "mstat", NULL, NULL}, 7}, /* the first is the command a tap sends, the last two are for the button */
+    {"pool", "ptap", "pdrag", "pbar", {"row", NULL, "sub", NULL, "len", "deep"}, 7},
+    {"model", "mtap", "mdrag", "mbar", {NULL, "mrow", "msize", "mstems", "mlic", "mstat", NULL, NULL, "mabout"}, 5}, /* the first is the command a tap sends, the sixth and seventh are for the button */
 };
 #define BAR_FRAMES 28 /* in bar.png and bar2.png: nothing, then the places of the handle */
 
@@ -65,7 +68,7 @@ typedef struct {
 
 typedef struct {
     char text[T_COUNT][TXT], opt[OPTS][TXT], playto[24], show[TXT];
-    int sort[2], opt_on[OPTS], e[E_COUNT], preview, opt_icon[OPTS], n[L_COUNT];
+    int group, sort[2], opt_on[OPTS], e[E_COUNT], preview, opt_icon[OPTS], n[L_COUNT];
     float progress, dlprogress;
     row_t *row[L_COUNT];
     char *buf; /* what the rows point into */
@@ -200,6 +203,7 @@ static void parse(char *b, view_t *v) {
         else if (!strcmp(l, "preview")) v->preview = atoi(e);
         else if (!strcmp(l, "playto")) snprintf(v->playto, sizeof v->playto, "%s", e);
         else if (!strcmp(l, "show")) put(v->show, e);
+        else if (!strcmp(l, "group")) v->group = atoi(e);
         else if (!strcmp(l, "msort")) v->sort[0] = atoi(e);
         else if (!strcmp(l, "psort")) v->sort[1] = atoi(e);
         else if (!strncmp(l, "opt", 3) && l[3] >= '1' && l[3] < '1' + OPTS) {
@@ -258,7 +262,8 @@ static void follow_preview(st_t *s, const view_t *v, int *was) {
     } else atomic_store(&s->stop, 1);
 }
 
-/* the pool's cells: name, picture, name of a stem under its sample, fold (0 none, 1 closed, 2 open), length */
+/* the pool's cells: name, picture, name of a stem under its sample, fold (0 none, 1 closed, 2 open), length, name of a stem
+ * under a stem */
 static const char *pool_cell(const view_t *v, int i, int c) {
     return i < v->n[L_POOL] && v->row[L_POOL][i].cell[c] ? v->row[L_POOL][i].cell[c] : "";
 }
@@ -267,12 +272,13 @@ static const char *pool_cell(const view_t *v, int i, int c) {
 static void show_view(st_t *s, view_t *v) {
     char shown[TXT];
     strcpy(shown, s->v.show);
+    if (v->group != s->v.group) s->top[L_MODEL] = 0;
     free_view(&s->v);
     s->v = *v;
     for (int l = 0; l < L_COUNT; l++) scroll_to(s, l, s->top[l]);
     if (strcmp(shown, v->show)) { /* turn to a sample that has just come in, once it is in the list */
         int i = 0;
-        while (i < v->n[L_POOL] && strcmp(pool_cell(v, i, 0), v->show) && strcmp(pool_cell(v, i, 2), v->show)) i++;
+        while (i < v->n[L_POOL] && strcmp(pool_cell(v, i, 0), v->show) && strcmp(pool_cell(v, i, 2), v->show) && strcmp(pool_cell(v, i, 5), v->show)) i++;
         if (i == v->n[L_POOL]) strcpy(s->v.show, shown);
         else if (i < first_row(s, L_POOL) || i >= first_row(s, L_POOL) + LISTS[L_POOL].rows) scroll_to(s, L_POOL, i);
     }
@@ -462,12 +468,14 @@ static void set_param(void *inst, const char *key, const char *val) {
         return;
     }
     if (!strcmp(key, "odrag")) return;
-    int sort = row_key(key, "osort", &rest), i = sort >= 0 ? sort : row_key(key, "opttap", &rest);
+    int sort = row_key(key, "osort", &rest), group = row_key(key, "ogroup", &rest), store = row_key(key, "ostore", &rest), i = sort >= 0 ? sort : group >= 0 ? group : store >= 0 ? store : row_key(key, "opttap", &rest);
     if (i >= 0) {
         long long now = now_ms(); /* a switch must not turn twice for one touch */
         if (now - s->switched < 150) return;
         s->switched = now;
         if (sort >= 0) snprintf(c, sizeof c, "sort %d", i + 1);
+        else if (store >= 0) strcpy(c, "store");
+        else if (group >= 0) snprintf(c, sizeof c, "group %d", i + 1);
         else if (i < OPTS) snprintf(c, sizeof c, "opt %d", i + 1);
         else snprintf(c, sizeof c, "audition %s", s->id);
         send_cmd(s, c);
@@ -479,7 +487,7 @@ static void set_param(void *inst, const char *key, const char *val) {
 }
 
 /* the place of a stem's picture in icons.png and tags.png: nothing, then each one off and on */
-#define ICONS 7
+#define ICONS 21
 static float icon(int kind, int on) { return kind > 0 && kind <= ICONS ? (float)(2 * kind - 1 + on) / (2 * ICONS) : 0; }
 
 static float bar(const st_t *s, int l) {
@@ -507,13 +515,23 @@ static int get_param(void *inst, const char *key, char *b, int n) {
         for (i = 0; i < E_COUNT; i++) if (!strcmp(key, ENUMS[i])) r = snprintf(b, n, "%d", v->e[i]);
         for (i = 0; i < COUNT(PLAIN); i++) if (!strcmp(key, PLAIN[i])) r = snprintf(b, n, "0");
         for (i = 0; i < COUNT(TAPPED); i++) if (!strcmp(key, TAPPED[i])) r = snprintf(b, n, "0");
+        if ((i = row_key(key, "group", &rest)) >= 0 && i < COUNT(GROUPS)) {
+            if (!*rest) t = GROUPS[i];
+            else r = snprintf(b, n, "%d", v->group == i + 1);
+        }
+        if (row_key(key, "ogroup", &rest) >= 0 || row_key(key, "ostore", &rest) >= 0) r = snprintf(b, n, "0.5");
         if ((i = row_key(key, "opttap", &rest)) >= 0 || !strcmp(key, "odrag")) r = snprintf(b, n, "0.5");
+        if ((i = row_key(key, "optbox", &rest)) >= 0 && i < OPTS) r = snprintf(b, n, "%.1f", !*v->opt[i] ? 0.0f : v->opt_on[i] ? 1.0f : 0.5f);
         if ((i = row_key(key, "oicon", &rest)) >= 0 && i < OPTS) r = snprintf(b, n, "%.4f", icon(v->opt_icon[i], v->opt_on[i]));
         if ((i = row_key(key, "tagicon", &rest)) >= 0) {
             i += first_row(s, L_POOL);
             r = snprintf(b, n, "%.4f", icon(atoi(pool_cell(v, i, 1)), 0));
         }
-        if ((i = row_key(key, "fold", &rest)) >= 0) r = snprintf(b, n, "%.4f", atoi(pool_cell(v, i + first_row(s, L_POOL), 3)) / 2.0f);
+        int nest = row_key(key, "nest", &rest); /* a sample's arrow is at the left, a stem's a step further in */
+        if ((i = nest >= 0 ? nest : row_key(key, "fold", &rest)) >= 0) {
+            i += first_row(s, L_POOL);
+            r = snprintf(b, n, "%.4f", !*pool_cell(v, i, 2) == (nest < 0) ? atoi(pool_cell(v, i, 3)) / 2.0f : 0);
+        }
         if (row_key(key, "pfold", &rest) >= 0 || row_key(key, "mget", &rest) >= 0 || row_key(key, "osort", &rest) >= 0) r = snprintf(b, n, "0.5");
         if ((i = row_key(key, "mlook", &rest)) >= 0) {
             i += first_row(s, L_MODEL);

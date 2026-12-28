@@ -25,7 +25,8 @@ type model struct {
 	Size                          int64
 	Stems                         []string // the engine's output order
 	Rest, About, Licence          string
-	Top                           bool // listed first
+	Group                         string // instruments, vocals or cleanup
+	Old                           bool   // no longer offered; listed only where it is installed
 }
 
 //go:embed catalog.json

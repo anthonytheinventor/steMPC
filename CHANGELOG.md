@@ -5,16 +5,30 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 ## [Unreleased]
 
-## [0.1.2] - 2026-12-28
+Splitting is almost twice as fast. On a Live III the stems of a 15-second sample are ready in 31 seconds, down from about 55, and they
+sound the same.
+
+Choosing a model is easier too. MODELS is now a short list sorted into Instruments, Vocals and Cleanup, with a button for each. Every model in it has
+its own job, and a line under its name says what it's good for. Models you already downloaded stay in your list.
+
+### Added
+
+- You can choose where models are downloaded. **Download to** at the top of MODELS goes through the internal storage and every drive that's attached. Models are found on all of them, and a model's page says where it is.
+- Splitting a stem puts its own stems one level below it in the list. Stems at that second level can't be split again.
 
 ### Changed
 
-- Splits take a little over half the time. On a Live III a 15-second sample has its stems ready in 31 seconds, down from about 55. The stems sound the same.
-- A stem's name says which model made it, like `Night Drive Drums (BS-RoFormer SW)`. Stems from different models sit side by side.
 - A sample isn't split twice with the same model. Stems you already have are added to the pool from their files, and only missing ones are made.
+- A stem's name says which model made it, like `Night Drive Drums (BS-RoFormer SW)`. Stems from different models sit side by side.
+- Uninstalling removes the downloaded models and the controller script too. Updates keep the models. Your stems always stay.
+- The SPLIT page shows the name of the model in use, and only as many stem buttons as that model has.
+- After a split the button stays off until you pick another sample, model or choice of stems.
+- Each kind of stem has its own picture.
+- The main buttons are in Akai's red.
 
 ### Fixed
 
+- The arrow that folds a sample reacts across its whole width.
 - Folding a sample away deselects a stem under it, so AUDITION no longer plays one you can't see.
 
 ## [0.1.1] - 2026-12-27

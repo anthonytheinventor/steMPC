@@ -135,6 +135,44 @@ func (s *service) checkLink() {
 
 var scriptFiles = []string{"stempc.lua", "stempc.ini"}
 
+// settingsFiles are where MPC keeps its list of plugins, as in Open MPC's installer.
+var settingsFiles = []string{"/media/az01-internal/Settings/*/MPC.settings", "/data/Settings/*/MPC.settings"}
+
+// uninstalled is whether MPC's list of plugins no longer has steMPC. An update leaves it there. When in doubt it is false.
+func uninstalled() bool {
+	seen := false
+	for _, g := range settingsFiles {
+		l, _ := filepath.Glob(g)
+		for _, f := range l {
+			b, err := os.ReadFile(f)
+			if err != nil || !strings.Contains(string(b), "</PROPERTIES>") || strings.Contains(string(b), ` uid="53744d70"`) {
+				return false
+			}
+			seen = true
+		}
+	}
+	return seen
+}
+
+// cleanUp removes what an uninstall leaves behind: the models, wherever they are, the settings and the controller script. Open
+// MPC's own tools keep a plugin's models folder; the uninstaller in our zip (tools/finish_zip.py) does the same as this. Only our own files go. The stems are the user's, and stay.
+func (s *service) cleanUp() {
+	s.removeScript()
+	for _, d := range s.shelves() {
+		for _, e := range []string{"*.gguf", "*.gguf.part"} {
+			l, _ := filepath.Glob(filepath.Join(d, e))
+			for _, p := range l {
+				os.Remove(p)
+			}
+		}
+		for _, f := range []string{"in-use", "settings", "own.json"} {
+			os.Remove(filepath.Join(d, f))
+		}
+		os.Remove(d) // this and the next only when empty
+	}
+	os.Remove(s.dir)
+}
+
 // removeScript takes our own files out of MPC's Devices folder, after the plugin was uninstalled.
 func (s *service) removeScript() {
 	for _, f := range append([]string{"pool-job"}, scriptFiles...) {
@@ -151,8 +189,8 @@ const (
 	exeGone
 )
 
-// exeNow tells whether the plugin was updated or uninstalled under the running service. A missing folder counts as gone
-// only while the folder above it is there: a drive that was pulled out is not an uninstall.
+// exeNow tells whether the plugin was updated or taken away under the running service. It counts as gone only while the folder
+// above it is there: a drive that was pulled out is not an uninstall.
 func exeNow(exe string, was os.FileInfo) exeState {
 	now, err := os.Stat(exe)
 	switch {
@@ -160,9 +198,6 @@ func exeNow(exe string, was os.FileInfo) exeState {
 		return exeSame
 	case err == nil:
 		return exeReplaced
-	}
-	if _, err := os.Stat(filepath.Dir(exe)); err == nil {
-		return exeSame // half way through an update
 	}
 	if _, err := os.Stat(filepath.Dir(filepath.Dir(exe))); err != nil {
 		return exeSame

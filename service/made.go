@@ -192,9 +192,12 @@ func (s *service) doSplit(ctx context.Context) error {
 
 // split makes the stems that are missing and writes them down.
 func (s *service) split(ctx context.Context, b *batch, m model, missing []string, src string) error {
+	s.mu.Lock()
+	file := m.path(s.home(m))
+	s.mu.Unlock()
 	_, err := os.Stat(b.dir)
 	fresh := os.IsNotExist(err)
-	files, silent, err := separate(ctx, s.dir, m, missing, src, b, func(p float64, left time.Duration, what string) {
+	files, silent, err := separate(ctx, s.dir, file, m, missing, src, b, func(p float64, left time.Duration, what string) {
 		detail := ""
 		if left > 0 {
 			detail = human(left) + " left"

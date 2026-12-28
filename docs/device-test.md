@@ -8,7 +8,8 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 - [ ] Before the second MPC restart the screen asks for one; afterwards that line is gone
 
 **Models**
-- [ ] The list shows the first four, everything else that is installed, and View more; the figures at the top are right
+- [ ] All, Instruments, Vocals and Cleanup each show the right models from the top of the list; the figures at the top are right
+- [ ] A model that is no longer offered but is on the MPC is in the list, and can be used and removed
 - [ ] A drag scrolls, a flick runs on, a tap opens the model's page, and BACK returns to the same place in the list
 - [ ] Get a second model from its row: percent shows there, and it doesn't take over. Select switches, and SPLIT offers its stems
 - [ ] REMOVE asks first; KEEP keeps; removing frees the room shown, and the model in use falls back to another
@@ -26,6 +27,8 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 - [ ] Cancel half way: nothing is left behind
 - [ ] The progress and time left look right
 
+- [ ] Split a stem: its stems are one level further in, with an arrow of their own, and SPLIT is off for them
+- [ ] Download to: goes through the drives; a model on a drive splits, and isn't listed as installed with the drive out
 - [ ] Stems are under their sample; the arrow folds them; both lists sort by their headers, and stay so after a restart
 
 **Living with MPC**
@@ -33,6 +36,6 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 - [ ] Remove the plugin during a split: MPC stays fine
 - [ ] A one-minute sample: note the time and temperature
 - [ ] Install over an existing version: the models and the one in use are kept
-- [ ] Uninstall: the plugin and its folder in `MPC Documents/Devices` are gone
+- [ ] Uninstall in the Plugin Manager after a restart, without opening steMPC: the plugin, its models (also on a drive) and its folder in `MPC Documents/Devices` are gone, the stems are still there
 
 Then add the version to `tested.json`.
