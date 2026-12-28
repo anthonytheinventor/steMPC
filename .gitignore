@@ -5,3 +5,6 @@
 /plugin/build/
 mise.local.toml
 .DS_Store
+/mac/models/
+/mac/stems/
+/mac/clips/
