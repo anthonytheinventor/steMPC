@@ -12,7 +12,8 @@ Times are from an MPC Live III. **Nothing here has run on a Gen1 MPC.**
 
 ## What we did, and what worked
 
-A 4-second chunk of audio went from 21.0 s to 13.4 s. A 15-second sample takes 54 s.
+A 4-second chunk of audio went from 21.0 s to 13.4 s, and a 15-second sample took 54 s. These are the numbers for 0.1.1. Later versions are
+faster, with what [how it works](how-it-works.md) describes under *Engine*.
 
 - **Pinning one thread to each fast core.** Without it, two threads sometimes shared a core and everything waited for them. Using all eight cores was far
   slower (185 s for a chunk), because the fast ones wait for the slow ones.
