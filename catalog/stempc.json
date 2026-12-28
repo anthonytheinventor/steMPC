@@ -1,4 +1,4 @@
-{ "id": "stempc", "name": "steMPC", "author": "jhirn", "repo": "jhirn/superior-steMPC",
+{ "id": "stempc", "name": "steMPC", "author": "jhirn", "repo": "jhirn/steMPC",
   "kind": "effect",
   "style": "utility",
   "tags": ["ai", "sampling", "vocal", "drums", "files"],

@@ -19,7 +19,7 @@ this commit, built these exact files.
 3. **Dry run:** `gh workflow run release.yml`. It builds the zip and keeps it with the run; it publishes and attests nothing.
 4. Test that zip on an MPC ([device-test.md](device-test.md)) and add it to `tested.json`.
 5. Tag it: `git tag v<VERSION> && git push origin v<VERSION>`. The workflow builds, attests and makes a **draft** release.
-6. Download the draft's zip, check it with `gh attestation verify <zip> --repo jhirn/superior-steMPC`, install it, then publish the draft.
+6. Download the draft's zip, check it with `gh attestation verify <zip> --repo jhirn/steMPC`, install it, then publish the draft.
 
 ## Open MPC's catalog and the Plugin Manager
 

@@ -2,7 +2,7 @@
 # binary in it (a signed statement, in Sigstore's public log, that this workflow at this commit built these exact bytes).
 # Check a download before installing it:
 #
-#   gh attestation verify <zip> --repo jhirn/superior-steMPC
+#   gh attestation verify <zip> --repo jhirn/steMPC
 #
 # GitHub attests builds of public repositories; for a private one it needs an Enterprise plan, so the attest step fails
 # while this repository is private.

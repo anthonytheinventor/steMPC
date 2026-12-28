@@ -8,7 +8,7 @@ lua = "5.4"
 stylua = "2"
 
 [env]
-STEMMER_REPO = "jhirn/superior-steMPC"
+STEMMER_REPO = "jhirn/steMPC"
 
 # ------------------------------------------------------------------ build ---
 
