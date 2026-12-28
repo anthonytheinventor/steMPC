@@ -6,7 +6,7 @@
 
 ## But why?
 
-- High quality stem separation based on leading open models
+- High quality stem separation based on leading open source models
 - 2x faster than Stems Pro on a Live III
 - Support for up to 6 stem groups: bass, drums, vocals, guitar, piano and other
   - (Roadmap) [Target specific instruments](docs/roadmap.md#single-instruments) with MVSep models
