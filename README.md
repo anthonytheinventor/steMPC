@@ -2,7 +2,7 @@
 
 <p align="center">(/ˌstɛm.piːˈsiː/)</p>
 
-<p align="center"><b>An advanced stem splitter that runs on your MPC.</b></p>
+<p align="center"><b>An advanced stem splitter for MPC standalone.</b></p>
 
 <p align="center"><b>v0.2.0</b> · <a href="https://open-mpc.github.io/#p-stempc"><b>Get it on Open MPC</b></a> · <a href="CHANGELOG.md">changelog</a> · <a href="docs/manual.md">manual</a></p>
 
