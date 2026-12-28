@@ -37,8 +37,7 @@ only 16-bit float (`F16`) models use. Audio is processed in 4-second chunks with
 The GPU was tried and was slower.
 
 **Models.** `service/catalog.json` lists them, written by `tools/models.py`: each a file on Hugging Face at a pinned revision, with its size
-and SHA-256. Its stem names come from the author's config. The user's own links are looked up when tapped: one request gives size, checksum
-and revision, and the start of the file tells whether the engine can run it. Nothing is asked of Hugging Face before a tap. Many models
+and SHA-256. Its stem names come from the author's config. Nothing is asked of Hugging Face before INSTALL. Many models
 come as `BF16`, which the fast kernels don't take; the service turns those into `F16` after the download, in place, since both use two bytes.
 On a test mix the converted model's output was 58 dB from the original's.
 
@@ -58,4 +57,5 @@ When the stems would clip, all of them are turned down by the same amount, so th
 
 **Lists on the screen.** The service sends whole lists; the plugin keeps the place and fills the rows that are visible. MPC reports a touch
 only when it starts, so a press counts as a tap when the finger hasn't moved after a fifth of a second. `tools/touch_rows.py` makes the
-invisible rows for this out of the screen builder's sliders. `tools/shot.py` and `tools/touch.c` take real screenshots of an MPC and touch it.
+invisible rows for this out of the screen builder's sliders. `tools/shot.py` and `tools/touch.c` take real screenshots of an MPC and touch it. `tools/look.sh` puts
+a change on a running MPC in about 20 seconds and takes a picture.

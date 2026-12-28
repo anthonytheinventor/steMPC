@@ -39,6 +39,8 @@ type service struct {
 	preview   int // number of the last preview, for playTo; 0 = stopped
 	previews  int
 	playTo    string
+	playName  string // the sample it is of
+	playWait  bool   // its file is being looked for or read
 	seen      time.Time
 	last      string
 	jobs      int
@@ -96,13 +98,8 @@ func (s *service) publish() {
 	s.putModels(put, &o)
 	put("path", s.poolTitle())
 	put("show", s.focus)
-	name, about := "Nothing picked", ""
-	if s.sample != "" {
-		name = s.name
-		about = fmt.Sprintf("%.1f s, %g kHz, %s", s.info.seconds(), float64(s.info.rate)/1000, map[bool]string{true: "mono", false: "stereo"}[s.info.channels == 1])
-	}
-	put("sample", name)
-	put("about", about)
+	put("playname", s.playName)
+	put("playwait", map[bool]string{true: "1", false: "0"}[s.playWait])
 	for _, p := range s.pool {
 		row(&o, "pool", p.name == s.name, p.name)
 	}
@@ -131,13 +128,14 @@ func (s *service) command(c string) {
 	}
 	switch f[0] {
 	case "more":
-		s.showMore()
+		s.more = !s.more
 		return
 	case "back":
 		s.open, s.sure = false, false
 		return
 	case "stop":
-		s.preview = 0
+		s.previews++ // one that is on its way isn't wanted either
+		s.preview, s.playWait = 0, false
 		return
 	case "cancel":
 		if s.cancel != nil {
@@ -165,12 +163,10 @@ func (s *service) command(c string) {
 	case "remove", "keep", "delete":
 		s.discard(f[0])
 	case "play":
-		if s.sample == "" {
-			s.status = "Pick a sample first"
-			return
+		if len(f) > 2 {
+			i, _ := strconv.Atoi(f[2])
+			s.play(i-1, arg)
 		}
-		s.previews++
-		go s.doPreview(s.sample, arg, s.previews)
 	case "download":
 		if m := s.looked(); m.Size > 0 && !m.installed(s.modelDir()) {
 			s.dlBusy, s.sure, s.dlText, s.dlProg = true, false, "Connecting", 0
@@ -188,6 +184,8 @@ func (s *service) command(c string) {
 			s.status = "Pick a sample first"
 		default:
 			s.phase, s.status, s.preview = "work", "Starting", 0
+			s.previews++
+			s.playWait = false
 			s.background(s.doSplit)
 		}
 	}
@@ -203,10 +201,13 @@ func (s *service) doPreview(path, to string, id int) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err != nil {
-		s.phase, s.status, s.detail = "error", "Can't play this sample", err.Error()
-	} else if id == s.previews && path == s.sample && s.phase != "work" {
-		s.preview, s.playTo = id, to
+	if id == s.previews {
+		s.playWait = false
+		if err != nil {
+			s.fail("Can't play this sample", err.Error())
+		} else if s.phase != "work" {
+			s.preview, s.playTo = id, to
+		}
 	}
 	s.publish()
 }

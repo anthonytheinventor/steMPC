@@ -25,8 +25,7 @@ type model struct {
 	Size                          int64
 	Stems                         []string // the engine's output order
 	Rest, About, Licence          string
-	Top                           bool   // listed first
-	Link                          string // as written in the user's list, for a model of their own
+	Top                           bool // listed first
 }
 
 //go:embed catalog.json

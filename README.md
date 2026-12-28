@@ -27,7 +27,7 @@ bass, vocals with less of the band left behind. And you wait about as long for i
 
 - **Six ways to split.** 6 stems, 4 stems, vocals + music, or just the drums, the bass or the vocals.
 - **Pick your model.** 62 to choose from: all-round stems, vocals, instrumentals, lead and backing vocals, de-reverb, denoise. Start
-  with one of the first four, browse them all, or add your own from a link.
+  with one of the first four, browse them all.
 - **Works where you work.** Everything happens in your project's sample pool: pick a sample there, get its stems back there.
 - **Listen first, listen after.** Preview a sample before you split it, and every stem when it's done.
 - **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
@@ -57,7 +57,7 @@ You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Li
 
 1. Load a sample into your project, the way you always do. It shows up in steMPC's list.
 2. Pick it, choose a split, press **SPLIT**.
-3. The stems appear in the pool, and in the list. Tap one and press **PLAY**, or go straight to your pads.
+3. The stems appear in the pool, and in the list. Press the play button beside one to hear it, or go straight to your pads.
 
 ## Models
 
@@ -74,10 +74,6 @@ download it, **SELECT** to split with it, and **REMOVE** to get the room back.
 
 **View more** at the end of the list shows every model we found that steMPC's engine can run. Most models on Hugging Face are of other kinds, and can't.
 
-**Your own model:** tap **View more**, then **Add your own model** at the end of the list. That makes the file `Samples/steMPC/My models.txt` on the internal drive. Put a Hugging Face
-link in it, one per line, and open that page again. The link has to lead to a BS-RoFormer or Mel-Band RoFormer file for BSRoformer.cpp
-that ends in `.gguf`, in its FP16 or BF16 version. You can name its stems: `<link> = Vocals, Music`.
-
 > [!IMPORTANT]
 > The models are made by others and downloaded from Hugging Face, not from us. Some are for non-commercial use only, and many state no
 > licence at all. Check that before you release music made with one.
@@ -88,7 +84,7 @@ that ends in `.gguf`, in its FP16 or BF16 version. You can name its stems: `<lin
 - Longer samples take longer: one minute of audio took about 4 minutes on a Live III. Every split takes the same time, however
   many stems you ask for. The models we timed took about the same.
 - WAV files up to 6 minutes, at any sample rate. Stems are 44.1 kHz. Silent stems are left out.
-- PLAY plays the first minute of a sample, through the track steMPC is on.
+- The play button plays the first minute of a sample, through the track steMPC is on.
 
 ## If something goes wrong
 

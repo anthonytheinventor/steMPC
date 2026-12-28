@@ -1,7 +1,6 @@
 phase
 mview
 act
-playing
 progress
 dlprogress
 pbar
@@ -11,8 +10,6 @@ mdrag
 status
 detail
 path
-sample
-about
 umodel
 dltext
 suse
@@ -27,7 +24,6 @@ dlicence
 dnote
 dby
 dlink
-dfile
 row_1
 row_2
 row_3
@@ -77,6 +73,22 @@ opt_3
 opt_4
 opt_5
 opt_6
+pstat_1
+pstat_2
+pstat_3
+pstat_4
+pstat_5
+pstat_6
+pstat_7
+pstat_8
+playtap_1
+playtap_2
+playtap_3
+playtap_4
+playtap_5
+playtap_6
+playtap_7
+playtap_8
 ptap_1
 ptap_2
 ptap_3
@@ -92,8 +104,6 @@ mtap_4
 mtap_5
 mtap_6
 mtap_7
-play
-halt
 start
 cancel
 addpool

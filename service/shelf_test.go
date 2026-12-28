@@ -93,27 +93,6 @@ func TestCatalogue(t *testing.T) {
 	}
 }
 
-func TestParseLink(t *testing.T) {
-	for line, want := range map[string]string{
-		"https://huggingface.co/a/b.c/blob/main/x/y%20z-FP16.gguf":                      "a/b.c main x/y z-FP16.gguf ",
-		"https://huggingface.co/a/b/resolve/main/x.gguf?download=true = Vocals, Mu/sic": "a/b main x.gguf Vocals|Music",
-		"https://huggingface.co/a/b/resolve/main/x.gguf = Lead":                         "a/b main x.gguf Lead",
-		"http://huggingface.co/a/b/resolve/main/x.gguf":                                 "",
-		"https://huggingface.co.evil.com/a/b/resolve/main/x.gguf":                       "",
-		"https://huggingface.co/a/b":                                                    "",
-		"https://huggingface.co/a/b/resolve/main/x.ckpt":                                "",
-		"# https://huggingface.co/a/b/resolve/main/x.gguf":                              "",
-	} {
-		got := ""
-		if m, ok := parseLink(line); ok {
-			got = m.Repo + " " + m.Rev + " " + m.File + " " + strings.Join(m.Stems, "|")
-		}
-		if got != want {
-			t.Errorf("%s: %q", line, got)
-		}
-	}
-}
-
 func waitFor(t *testing.T, s *service, what string, ok func() bool) {
 	t.Helper()
 	for i := 0; i < 500; i++ {
@@ -130,49 +109,31 @@ func waitFor(t *testing.T, s *service, what string, ok func() bool) {
 
 func (s *service) says(line string) bool { return strings.Contains("\n"+s.last, "\n"+line+"\n") }
 
-// The user's own link: looked up, downloaded and converted, used for a split with what is left over, removed.
-func TestOwnModel(t *testing.T) {
-	s, music := newTestService(t)
+// A second model: downloaded and converted, used for a split with what is left over, removed.
+func TestSecondModel(t *testing.T) {
+	s, _ := newTestService(t)
 	body := testGGUF("mel_band_roformer", 1, ggmlBF16, 5000)
 	src := filepath.Join(t.TempDir(), "src")
 	os.WriteFile(src, body, 0644)
 	sum, _ := fileSHA(src)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/hub" {
-			w.Header().Set("X-Linked-Etag", `"`+sum+`"`)
-			w.Header().Set("X-Repo-Commit", "abc")
-			http.Redirect(w, r, "/file", 302)
-			return
-		}
 		http.ServeContent(w, r, "m", time.Time{}, bytes.NewReader(body))
 	}))
 	defer srv.Close()
-	s.command("open add")
-	list := filepath.Join(music, "Samples", "steMPC", ownFile)
-	if b, err := os.ReadFile(list); err != nil || string(b) != ownHelp || !s.says("mview=help") || !s.says("act=hidden") || !s.says("dfile="+list[1:]) {
-		t.Fatal(err, s.last)
-	}
-	s.command("download") // nothing there: ignored
-	link := "https://huggingface.co/a/b/resolve/main/x-BF16.gguf = Vocals, Music"
-	os.WriteFile(list, []byte(ownHelp+"\r\n"+link+"\r\n"), 0644)
-	s.mu.Lock()
-	s.readLinks()
-	s.models[1].URL = srv.URL + "/hub"
-	s.mu.Unlock()
-	s.command("open " + s.models[1].ID)
-	waitFor(t, s, "the look-up", func() bool { return s.says("act=none") })
-	if m := s.looked(); m.Rev != "abc" || m.Size != int64(len(body)) || m.Rest != "Music" || !s.says("dstems=Vocals, Music") {
-		t.Fatal(m, s.last)
+	s.models = append(s.models[:1:1], model{ID: "two", Name: "Two", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Stems: []string{"Vocals"}, Rest: "Music", Licence: "MIT"})
+	s.command("open two")
+	if !s.says("act=none") || !s.says("dstems=Vocals, Music") {
+		t.Fatal(s.last)
 	}
 	s.command("download")
 	waitFor(t, s, "the download", func() bool { return s.says("act=used") && s.cancel == nil })
-	if !s.says("opt1=Vocals + music") || !s.says("opt4=") || !strings.Contains(s.last, "\tx-BF16\t0 MB\t2\tSee its page\tSelected\n") {
+	if !s.says("opt1=Vocals, music") || !s.says("opt4=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\n") {
 		t.Fatal(s.last)
 	}
 	// as after a restart
-	again := &service{dir: s.dir, run: s.run, shelf: shelf{models: s.models[:1]}}
+	again := &service{dir: s.dir, run: s.run, shelf: shelf{models: s.models}}
 	again.loadModels()
-	if again.model().Name != "x-BF16" || again.phase != "ready" {
+	if again.model().ID != "two" || again.phase != "ready" {
 		t.Fatal(again.model(), again.phase)
 	}
 	// a stand-in engine that gives half the input as its only stem
@@ -183,8 +144,11 @@ func TestOwnModel(t *testing.T) {
 	s.command("row 1")
 	s.command("start")
 	s.waitPhase(t, "done")
-	if s.status != "1 stems added to the pool" || s.detail != "Nothing heard in: Music" {
-		t.Fatal(s.status, s.detail) // the engine took all of it, so nothing is left over
+	s.mu.Lock()
+	status, detail := s.status, s.detail
+	s.mu.Unlock()
+	if status != "1 stems added to the pool" || detail != "Nothing heard in: Music" {
+		t.Fatal(status, detail) // the engine took all of it, so nothing is left over
 	}
 	s.command("delete") // not asked for yet
 	if !s.says("act=used") {
@@ -197,7 +161,7 @@ func TestOwnModel(t *testing.T) {
 	s.command("keep")
 	s.command("remove")
 	s.command("delete")
-	if !s.says("act=none") || s.model().ID != "sw6" || !s.says("opt2=4 stems") {
+	if !s.says("act=none") || s.model().ID != "sw6" || !s.says("opt2=Drums, bass, vocals, other") {
 		t.Fatal(s.last)
 	}
 	if l, _ := filepath.Glob(filepath.Join(s.modelDir(), "*.gguf*")); len(l) != 1 {
@@ -234,7 +198,7 @@ func TestModelList(t *testing.T) {
 		t.Fatal(count(), s.last)
 	}
 	s.command("more")
-	if count() != len(models)+2 || !s.says("model=0\topen add\tAdd your own model") || !s.says("model=0\tmore\tShow fewer") {
+	if count() != len(models)+1 || !s.says("model=0\tmore\tShow fewer") {
 		t.Fatal(count(), s.last)
 	}
 	s.command("open " + other.ID)
@@ -255,21 +219,5 @@ func TestModelList(t *testing.T) {
 	s.command("more")
 	if !s.says("mview=list") || !s.says("act=hidden") || count() != 6 {
 		t.Fatal(s.last)
-	}
-}
-
-// With STEMMER_ONLINE set, looks up a real link on Hugging Face.
-func TestLookUpReal(t *testing.T) {
-	if os.Getenv("STEMMER_ONLINE") == "" {
-		t.Skip()
-	}
-	m, _ := parseLink("https://huggingface.co/chenmozhijin/BSRoformer-GGUF/blob/main/anvuew/BS-RoFormer/BSRoformer-anvuew-FP16.gguf = Vocals, Music")
-	got, err := m.lookUp(context.Background())
-	if err != nil || got.SHA256 != models[1].SHA256 && got.SHA256 != "bb25b9fded9780ca19bbc86db17669fb975b142b5e280d850806959130bcd19f" || got.Size != 102430304 || got.Rest != "Music" {
-		t.Fatal(got, err)
-	}
-	m, _ = parseLink("https://huggingface.co/chenmozhijin/BSRoformer-GGUF/blob/main/anvuew/BS-RoFormer/BSRoformer-anvuew-Q8_0.gguf")
-	if _, err = m.lookUp(context.Background()); err == nil || !strings.Contains(err.Error(), "FP16") {
-		t.Fatal(err)
 	}
 }

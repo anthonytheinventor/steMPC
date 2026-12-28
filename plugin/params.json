@@ -20,8 +20,7 @@
    "name": "Models view",
    "options": [
     "list",
-    "detail",
-    "help"
+    "detail"
    ],
    "default": "list",
    "automatable": false
@@ -31,7 +30,6 @@
    "name": "Model action",
    "options": [
     "hidden",
-    "unknown",
     "none",
     "part",
     "busy",
@@ -40,16 +38,6 @@
     "sure"
    ],
    "default": "hidden",
-   "automatable": false
-  },
-  {
-   "key": "playing",
-   "name": "Playing",
-   "options": [
-    "off",
-    "on"
-   ],
-   "default": "off",
    "automatable": false
   },
   {
@@ -117,20 +105,6 @@
   {
    "key": "path",
    "name": "Pool",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "sample",
-   "name": "Sample",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "about",
-   "name": "About",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -229,13 +203,6 @@
   {
    "key": "dlink",
    "name": "Model page",
-   "type": "readout",
-   "display": "string",
-   "automatable": false
-  },
-  {
-   "key": "dfile",
-   "name": "Own models file",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -584,6 +551,166 @@
    "automatable": false
   },
   {
+   "key": "pstat_1",
+   "name": "Play state 1",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_2",
+   "name": "Play state 2",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_3",
+   "name": "Play state 3",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_4",
+   "name": "Play state 4",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_5",
+   "name": "Play state 5",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_6",
+   "name": "Play state 6",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_7",
+   "name": "Play state 7",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "pstat_8",
+   "name": "Play state 8",
+   "options": [
+    "none",
+    "play",
+    "wait",
+    "stop"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "playtap_1",
+   "name": "Play sample 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_2",
+   "name": "Play sample 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_3",
+   "name": "Play sample 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_4",
+   "name": "Play sample 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_5",
+   "name": "Play sample 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_6",
+   "name": "Play sample 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_7",
+   "name": "Play sample 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "playtap_8",
+   "name": "Play sample 8",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
    "key": "ptap_1",
    "name": "Touch sample 1",
    "min": 0.0,
@@ -701,20 +828,6 @@
    "min": 0.0,
    "max": 1.0,
    "default": 0.5,
-   "automatable": false
-  },
-  {
-   "key": "play",
-   "name": "Play",
-   "type": "trigger",
-   "momentary": true,
-   "automatable": false
-  },
-  {
-   "key": "halt",
-   "name": "Stop",
-   "type": "trigger",
-   "momentary": true,
    "automatable": false
   },
   {

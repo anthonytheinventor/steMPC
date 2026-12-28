@@ -81,17 +81,33 @@ func (s *service) pick(i int) {
 		return
 	}
 	p := s.pool[i]
-	s.sample, s.name, s.preview = "", p.name, 0
+	s.sample, s.name = "", p.name
 	s.finding++
-	if p.path != "" && p.is(p.path) {
-		s.choose(p.path)
-		return
-	}
+	id := s.finding
 	s.settle()
 	if s.phase == "ready" {
 		s.status = "Looking for its file"
 	}
-	places, id := []string{}, s.finding
+	s.locate(p, func(path string) {
+		if id != s.finding || s.cancel != nil {
+			return // another one was picked
+		}
+		if path == "" {
+			s.name = ""
+			s.fail("No file found for "+p.name, "Save the project in MPC, then pick it again")
+			return
+		}
+		s.choose(path)
+	})
+}
+
+// locate looks for a sample's file and calls found with it, or with "", at once or later; s.mu is held then, as it is now.
+func (s *service) locate(p poolSample, found func(path string)) {
+	if p.path != "" && p.is(p.path) {
+		found(p.path)
+		return
+	}
+	places := []string{}
 	for _, f := range s.stems {
 		places = append(places, filepath.Dir(f.Path))
 	}
@@ -101,22 +117,36 @@ func (s *service) pick(i int) {
 		log.Printf("looked for a pool sample's file for %.1f s, found: %v", time.Since(start).Seconds(), path != "")
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if id != s.finding || s.cancel != nil {
-			return // another one was picked
-		}
-		if path == "" {
-			s.name = ""
-			s.fail("No file found for "+p.name, "Save the project in MPC, then pick it again")
-		} else {
-			for i := range s.pool {
-				if s.pool[i].name == p.name {
-					s.pool[i].path = path
-				}
+		for i := range s.pool {
+			if path != "" && s.pool[i].name == p.name {
+				s.pool[i].path = path
 			}
-			s.choose(path)
 		}
+		found(path)
 		s.publish()
 	}()
+}
+
+// play previews a sample of the list for the plugin that asked (there may be more than one). It doesn't pick it.
+func (s *service) play(i int, to string) {
+	if i < 0 || i >= len(s.pool) {
+		return
+	}
+	p := s.pool[i]
+	s.previews++
+	id := s.previews
+	s.preview, s.playName, s.playWait = 0, p.name, true
+	s.locate(p, func(path string) {
+		if id != s.previews {
+			return
+		}
+		if path == "" {
+			s.playWait = false
+			s.fail("No file found for "+p.name, "Save the project in MPC, then play it again")
+			return
+		}
+		go s.doPreview(path, to, id)
+	})
 }
 
 func (s *service) choose(path string) {

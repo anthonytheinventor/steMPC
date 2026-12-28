@@ -82,7 +82,7 @@ func TestMix(t *testing.T) {
 	for i := range in {
 		in[i] = stem{[]float32{float32(int(1) << i)}, []float32{0}}
 	}
-	want := map[string][]float32{"6 stems": {1, 2, 4, 8, 16, 32}, "4 stems": {2, 1, 8, 4 + 16 + 32}, "Vocals + music": {8, 55}, "Drums only": {2}, "Bass only": {1}, "Vocals only": {8}}
+	want := map[string][]float32{list(names...): {1, 2, 4, 8, 16, 32}, "Drums, bass, vocals, other": {2, 1, 8, 4 + 16 + 32}, "Vocals, music": {8, 55}, "Drums": {2}, "Bass": {1}, "Vocals": {8}}
 	for _, sp := range models[0].splits() {
 		out := mix(sp, names, in)
 		for i, w := range want[sp.name] {
@@ -436,23 +436,22 @@ func TestPoolList(t *testing.T) {
 
 func TestPreview(t *testing.T) {
 	s, _ := newTestService(t)
-	s.command("play me")
-	if s.preview != 0 {
-		t.Fatal("nothing is picked")
+	s.command("play me 9")
+	if s.playWait {
+		t.Fatal("no such row")
 	}
-	s.command("row 1")
-	s.command("play me")
+	s.command("play me 1")
 	for i := 0; i < 200; i++ {
 		s.mu.Lock()
-		p := s.preview
+		waits := s.playWait
 		s.mu.Unlock()
-		if p != 0 {
+		if !waits {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	st, err := os.Stat(filepath.Join(s.run, "preview.raw"))
-	if err != nil || s.preview != 1 || s.playTo != "me" || st.Size() < 44000*4 || st.Size()%4 != 0 {
+	if err != nil || s.preview != 1 || s.sample != "" || s.playName != "My Beat" || s.playTo != "me" || st.Size() < 44000*4 || st.Size()%4 != 0 {
 		t.Fatal(err, s.preview, s.playTo)
 	}
 	s.command("stop")

@@ -45,7 +45,21 @@ func (m model) names() []string {
 	return append(append([]string(nil), m.Stems...), m.Rest)
 }
 
-func only(n string) split { return split{n + " only", []part{{n, []string{n}}}} }
+// list names what a split gives: "Drums, bass, vocals".
+func list(names ...string) string {
+	usual := []string{"Drums", "Bass", "Vocals", "Guitar", "Piano"} // then the rest, as the model has it
+	names = slices.Clone(names)
+	place := func(n string) int {
+		if i := slices.Index(usual, n); i >= 0 {
+			return i
+		}
+		return len(usual)
+	}
+	slices.SortStableFunc(names, func(a, b string) int { return place(a) - place(b) })
+	return names[0] + strings.ToLower(strings.Join(append([]string{""}, names[1:]...), ", "))
+}
+
+func only(n string) split { return split{n, []part{{n, []string{n}}}} }
 
 func (m model) has(names ...string) bool {
 	for _, n := range names {
@@ -59,16 +73,13 @@ func (m model) has(names ...string) bool {
 // splits are the choices a model allows, at most maxSplits.
 func (m model) splits() (l []split) {
 	names := m.names()
-	all := split{fmt.Sprintf("%d stems", len(names)), nil}
+	all := split{list(names...), nil}
 	for _, n := range names {
 		all.parts = append(all.parts, part{n, []string{n}})
 	}
-	if len(names) == 2 {
-		all.name = names[0] + " + " + strings.ToLower(names[1])
-	}
 	if m.has("Drums", "Bass", "Vocals") && len(names) > 4 {
 		four := []part{{"Drums", []string{"Drums"}}, {"Bass", []string{"Bass"}}, {"Vocals", []string{"Vocals"}}, {"Other", nil}}
-		return []split{all, {"4 stems", four}, {"Vocals + music", []part{four[2], {"Music", nil}}}, only("Drums"), only("Bass"), only("Vocals")}
+		return []split{all, {list("Drums", "Bass", "Vocals", "Other"), four}, {list("Vocals", "Music"), []part{four[2], {"Music", nil}}}, only("Drums"), only("Bass"), only("Vocals")}
 	}
 	l = append(l, all)
 	for _, n := range names {

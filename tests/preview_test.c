@@ -18,15 +18,15 @@ static int16_t in[2 * N], out[2 * N];
 
 static void state(int preview, const char *to) {
     FILE *f = fopen("/run/stempc/state.new", "w");
-    fprintf(f, "phase=ready\nstatus=Ready\npreview=%d\nplayto=%s\n", preview, to);
+    fprintf(f, "phase=ready\nstatus=Ready\npreview=%d\nplayto=%s\nplayname=S0\npool=0\tS0\n", preview, to);
     fclose(f);
     rename("/run/stempc/state.new", "/run/stempc/state");
 }
 
 static int playing(void *p) {
     char b[8] = "";
-    E->get_param(p, "playing", b, sizeof b);
-    return atoi(b);
+    E->get_param(p, "pstat_1", b, sizeof b); /* the row's button: 1 play, 2 wait, 3 stop */
+    return atoi(b) == 3;
 }
 
 static int wait_playing(void *p, int want) {
@@ -54,12 +54,13 @@ static void move(void *p, float rows, int steps) {
 }
 
 /* the command the plugin sent last, or "" */
+static char sent_last[512];
 static const char *sent(int sock) {
-    static char b[512];
+    char *b = sent_last;
     ssize_t n;
     b[0] = 0;
     usleep(500000);
-    while ((n = recv(sock, b, sizeof b - 1, MSG_DONTWAIT)) > 0) {
+    while ((n = recv(sock, b, sizeof sent_last - 1, MSG_DONTWAIT)) > 0) {
         b[n] = 0;
         if (!strncmp(b, "hello", 5)) b[0] = 0;
     }
@@ -87,6 +88,9 @@ static void lists(void *p) {
     CHECK(!strcmp(sent(sock), "open m2") && first(p) == 0);
     E->set_param(p, "ptap_2", "1");
     CHECK(!strcmp(sent(sock), "row 2"));
+    E->set_param(p, "playtap_3", "1");
+    CHECK(!strncmp(sent(sock), "play ", 5) && strstr(sent_last, " 3"));
+    CHECK(atoi(get(p, "pstat_3")) == 1 && atoi(get(p, "pstat_4")) == 0);
     E->set_param(p, "ptap_8", "1"); /* an empty row */
     CHECK(!*sent(sock));
 
@@ -137,7 +141,8 @@ int main(void) {
     CHECK(wait_playing(p, 1));
     E->process(p, in, out, N);
     CHECK(out[0] == 1000);
-    E->set_param(p, "halt", "1");
+    E->set_param(p, "playtap_1", "1");
+    usleep(400000);
     int last = 1000;
     for (blocks = 0; playing(p) && blocks < 100; blocks++) {
         E->process(p, in, out, N);
