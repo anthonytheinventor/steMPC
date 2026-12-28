@@ -8,15 +8,15 @@
 
 <p align="center"><b>Gen2 only</b>, tested on the MPC Live III with MPC OS 3.11</p>
 
-<p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
-
-Better stems than the MPC makes on its own, and faster.
+## Better stems than the MPC makes on its own, and faster
 
 - Six stems instead of four
 - To my ears on par with Logic Pro
 - 15 seconds of audio in 31 seconds on a Live III. The built-in stems took about 52
 - More models for vocals, reverb and noise, right in the plugin
 - Stems land in your sample pool
+
+<p align="center"><img src="docs/screenshots/split.png" width="760" alt="The SPLIT screen: the sample pool with a sample's stems listed under it, six stem buttons and SPLIT"></p>
 
 <table>
 <tr>
