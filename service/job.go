@@ -94,8 +94,8 @@ func memAvailableMB() int {
 
 type made struct{ Path, Name string }
 
-// separate runs the whole job and returns the files it made and the stems left out for being silent.
-func separate(ctx context.Context, dir string, m model, want []string, src, to, base string, taken map[string]bool, progress func(float64, time.Duration, string)) (files []made, silent []string, err error) {
+// separate makes the wanted stems of a sample. It returns each one's file, and the stems left out for being silent.
+func separate(ctx context.Context, dir string, m model, want []string, src string, b *batch, progress func(float64, time.Duration, string)) (files map[string]string, silent []string, err error) {
 	w, err := wavHeader(src)
 	if err != nil {
 		return nil, nil, err
@@ -152,47 +152,34 @@ func separate(ctx context.Context, dir string, m model, want []string, src, to, 
 		}
 		raw = append(raw, stem{l, r})
 	}
-	out := make([]stem, len(want))
-	for i, n := range want {
-		out[i] = raw[slices.Index(m.names(), n)]
-	}
-	// one gain for all of them, so they keep their balance
+	// one gain for everything the model makes, so stems keep their balance, also with those of another run
 	var top float32
-	for _, o := range out {
+	for _, o := range raw {
 		top = max(top, o.peak())
 	}
 	gain := float32(1)
 	if top > 1 {
 		gain = 1 / top
 	}
-	base = fileName(base)
-	folder, err := newFolder(to, base)
-	if err != nil {
-		return nil, nil, err
+	if err = os.MkdirAll(b.dir, 0755); err != nil {
+		return nil, nil, fmt.Errorf("can't save the stems: %w", err)
 	}
-	for i, o := range out {
+	files = map[string]string{}
+	for _, n := range want {
 		if ctx.Err() != nil {
-			err = ctx.Err()
-			break
+			return files, nil, ctx.Err()
 		}
+		o := raw[slices.Index(m.names(), n)]
 		if o.peak() < silence {
-			silent = append(silent, want[i])
+			silent = append(silent, n)
 			continue
 		}
-		f := made{Name: stemName(base+" "+want[i], taken)}
-		f.Path = filepath.Join(folder, f.Name+".wav")
-		if err = writeWav(f.Path, o.l, o.r, false, gain); err != nil {
-			break
+		files[n] = b.file(m, n)
+		if err = writeWav(files[n], o.l, o.r, false, gain); err != nil {
+			return files, nil, err
 		}
-		files = append(files, f)
 	}
-	if err != nil || len(files) == 0 { // the folder is this job's own, made just above
-		os.RemoveAll(folder)
-	}
-	if err == nil && len(files) == 0 {
-		err = errors.New("nothing found: every stem asked for is silent")
-	}
-	return files, silent, err
+	return files, silent, nil
 }
 
 // fileName is a sample's name as a file can have it.
@@ -207,33 +194,6 @@ func fileName(n string) string {
 		return "Sample"
 	}
 	return n
-}
-
-// stemName is a stem's name in the pool, and its file's: with a number only if the project has one of that name already.
-func stemName(name string, taken map[string]bool) string {
-	for i, n := 2, name; ; i++ {
-		if !taken[n] {
-			return n
-		}
-		n = fmt.Sprintf("%s %d", name, i)
-	}
-}
-
-// newFolder makes a folder for one split, so that files of earlier ones, which other projects may use, stay as they are.
-func newFolder(in, base string) (path string, err error) {
-	if err := os.MkdirAll(in, 0755); err != nil {
-		return "", fmt.Errorf("can't save the stems: %w", err)
-	}
-	for i := 1; i < 1000; i++ {
-		path = filepath.Join(in, base)
-		if i > 1 {
-			path += fmt.Sprintf(" %d", i)
-		}
-		if err = os.Mkdir(path, 0755); err == nil || !os.IsExist(err) {
-			return
-		}
-	}
-	return "", errors.New("too many splits of this sample")
 }
 
 func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64, time.Duration)) error {

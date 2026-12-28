@@ -9,7 +9,9 @@
 
 ## Stems
 
-- Stems are named after the sample: "Night Drive Drums", "Night Drive Bass". A number is added only if the pool already has that name.
+- Stems are named after the sample and the model: "Night Drive Drums (BS-RoFormer SW)". A number is added only when a different sample has the same name.
+- Splitting a sample again with the same model uses the stems you already have. If you turned on one more stem, only that one is saved. To make
+  them all anew, delete the sample's folder in `Samples/steMPC`.
 - They are 24-bit, 44.1 kHz WAV files. Copies stay in `Samples/steMPC` on the drive the sample is on. The original is never changed.
 - Silent stems are left out, and the screen says which.
 - Every split takes the same time, however many stems are on.
@@ -41,7 +43,7 @@ there as PyTorch files, which it can't read.
 ## Limits
 
 - WAV files up to 6 minutes, at any sample rate.
-- One minute of audio took about 4 minutes on a Live III. The models tested took about the same time as each other.
+- One minute of audio took a little under 2 minutes with the 6-stem model on a Live III.
 - Playback stops when a split starts.
 
 ## If something goes wrong

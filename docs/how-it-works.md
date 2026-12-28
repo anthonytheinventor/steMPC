@@ -49,19 +49,20 @@ On a test mix the converted model's output was 58 dB from the original's.
 
 **Splits.** A model always makes all its stems, so a split takes the same time however many are switched on. The ones that are off
 are not saved. For a model that only gives one, such as the vocals, what is left of the sample is the other. The list marks a
-sample as a stem when `Samples/steMPC` has a stem with its name and length. A stem's name gets a number only when the pool
-already has a sample of that name.
+sample as a stem when `Samples/steMPC` has a stem with its name and length. All of a sample's stems share a folder there. Its `.stempc.json`
+has the checksum of the sample's audio, and which model made which stem or found it silent. That is how a split knows what it can skip. Another
+sample of the same name, or an edited one, gets a folder and names with a number.
 When the stems would clip, all of them are turned down by the same amount, so they still add up to the original.
 
 ## Measured on an MPC Live III, MPC OS 3.11
 
 | | |
 |---|---|
-| 8 s sample (3 chunks), engine only | BS-RoFormer Vocals 42 s, Mel-Band Kim 47 s, Mel-Band Deux 54 s |
-| 15 s sample, 6 stems | 55 s |
-| 1 minute sample, 6 stems | 3.9 min |
+| One 4-second chunk, 6 stems, engine only | 6.9 s |
+| 15 s sample, 6 stems | 31 to 33 s |
+| 1 minute sample, 6 stems | 112 s |
 | Engine memory | about 750 MB for 15 s, 1 GB for 1 minute |
-| Highest temperature | 81 °C, for both |
+| Highest temperature | 76 °C, for the 1 minute sample |
 
 **Lists on the screen.** The service sends whole lists; the plugin keeps the place and fills the rows that are visible. MPC reports a touch
 only when it starts, so a press counts as a tap when the finger hasn't moved after a fifth of a second. `tools/touch_rows.py` makes the

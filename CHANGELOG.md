@@ -5,9 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
 ### Changed
 
 - Splits take a little over half the time. On a Live III a 15-second sample has its stems ready in 31 seconds, down from about 55. The stems sound the same.
+- A stem's name says which model made it, like `Night Drive Drums (BS-RoFormer SW)`. Stems from different models sit side by side.
+- A sample isn't split twice with the same model. Stems you already have are added to the pool from their files, and only missing ones are made.
 
 ### Fixed
 

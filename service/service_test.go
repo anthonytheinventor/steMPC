@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -182,15 +183,78 @@ func TestModelSort(t *testing.T) {
 }
 
 func TestStemNames(t *testing.T) {
-	taken := map[string]bool{"A Bass": true, "A Bass 2": true}
-	if stemName("A Bass", taken) != "A Bass 3" || stemName("A Drums", taken) != "A Drums" {
-		t.Error(stemName("A Bass", taken))
-	}
 	d := t.TempDir()
-	for _, want := range []string{"A", "A 2", "A 3"} {
-		if f, err := newFolder(d, "A"); err != nil || filepath.Base(f) != want {
-			t.Error(f, err)
+	sw, kim := model{ID: "sw", Name: "SW", Stems: []string{"Drums", "Bass"}}, model{ID: "kim", Name: "Kim", Stems: []string{"Vocals"}, Rest: "Music"}
+	open := func(source string, m model, want string) *batch {
+		t.Helper()
+		b, err := openBatch(d, "A", source, m)
+		if err != nil || b.name(m, m.Stems[0]) != want {
+			t.Fatal(b, err)
 		}
+		return b
+	}
+	keep := func(b *batch, m model) {
+		os.MkdirAll(b.dir, 0755)
+		x := sine(100, 440, 44100)
+		writeWav(b.file(m, m.Stems[0]), x, x, false, 1)
+		b.add(m, m.Stems[0], filepath.Base(b.file(m, m.Stems[0])))
+		if err := b.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(filepath.Join(d, "A"), 0755)
+	os.WriteFile(filepath.Join(d, "A", "A Drums.wav"), nil, 0644) // from an older version: no reason to go elsewhere
+	keep(open("one", sw, "A Drums (SW)"), sw)
+	b := open("one", kim, "A Vocals (Kim)") // another model's stems join them
+	keep(b, kim)
+	if _, _, ok := b.has(sw, "Drums"); !ok {
+		t.Error("the first model's stem is forgotten")
+	}
+	if _, _, ok := b.has(sw, "Bass"); ok {
+		t.Error("a stem that wasn't made")
+	}
+	two := open("two", sw, "A Drums (SW) 2") // other audio of the same name
+	if _, _, ok := two.has(sw, "Drums"); ok {
+		t.Error("another sample's stem")
+	}
+	os.Remove(b.file(sw, "Drums"))
+	if _, _, ok := b.has(sw, "Drums"); ok {
+		t.Error("a stem whose file is gone")
+	}
+	os.Remove(filepath.Join(d, "A", recordFile)) // files we know nothing of are not written over
+	open("one", kim, "A Vocals (Kim) 2")
+	pool := []poolSample{{name: "A Vocals (Kim)", frames: 100}}
+	os.MkdirAll(filepath.Join(d, "Samples"), 0755)
+	os.Rename(filepath.Join(d, "A"), filepath.Join(d, "x"))
+	os.MkdirAll(filepath.Join(d, "Samples", "steMPC"), 0755)
+	os.Rename(filepath.Join(d, "x"), filepath.Join(d, "Samples", "steMPC", "A"))
+	if markStems(pool, []string{d}); pool[0].stem != "Vocals" || pool[0].from != "A" {
+		t.Error("not known as a stem", pool[0])
+	}
+}
+
+func TestAudioSHA(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.wav")
+	x := sine(1000, 440, 44100)
+	sum := func() string { v, err := audioSHA(p); check(t, err); return v }
+	check(t, writeWav(p, x, x, false, 1))
+	was := sum()
+	b, _ := os.ReadFile(p)
+	check(t, os.WriteFile(p, append(b, "more"...), 0644)) // something after the audio
+	if sum() != was {
+		t.Error("changed with what is around the audio")
+	}
+	x[500] += 0.1
+	check(t, writeWav(p, x, x, false, 1))
+	if sum() == was {
+		t.Error("other audio, same checksum")
+	}
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -317,7 +381,7 @@ func newTestService(t *testing.T) (*service, string) {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(d, "bs_roformer-cli"), []byte("#!/bin/sh\n[ -e \"$(dirname \"$0\")/slow\" ] && exec sleep 30\nfor i in 0 1 2 3 4 5; do cp \"$2\" \"${3%.wav}_stem_$i.wav\"; done\n"), 0755)
+	os.WriteFile(filepath.Join(d, "bs_roformer-cli"), []byte("#!/bin/sh\n[ -e \"$(dirname \"$0\")/slow\" ] && exec sleep 30\necho >> \"$(dirname \"$0\")/runs\"\nfor i in 0 1 2 3 4 5; do cp \"$2\" \"${3%.wav}_stem_$i.wav\"; done\n"), 0755)
 	m := models[0]
 	m.Size = 1
 	os.WriteFile(m.path(filepath.Join(d, "models")), []byte("x"), 0644)
@@ -395,7 +459,7 @@ func TestWholeSplit(t *testing.T) {
 		t.Fatal(s.status, s.detail, s.link)
 	}
 	for _, n := range []string{"Drums", "Bass", "Vocals", "Other"} {
-		w, err := wavHeader(filepath.Join(music, "Samples", "steMPC", "My Beat", "My Beat "+n+".wav"))
+		w, err := wavHeader(filepath.Join(music, "Samples", "steMPC", "My Beat", "My Beat "+n+" (BS-RoFormer SW).wav"))
 		if err != nil || w.bits != 24 || w.channels != 2 || w.rate != engineRate {
 			t.Error(n, w, err)
 		}
@@ -417,10 +481,39 @@ func TestWholeSplit(t *testing.T) {
 	if len(s.pool) != 5 || s.name != "My Beat" {
 		t.Fatal(s.pool, s.name)
 	}
-	s.command("start") // again: a second folder, the first one stays
-	s.waitPhase(t, "done")
-	if _, err := os.Stat(filepath.Join(music, "Samples", "steMPC", "My Beat 2", "My Beat Drums 2.wav")); err != nil {
-		t.Fatal(err)
+	runs := func(want int) {
+		t.Helper()
+		if b, _ := os.ReadFile(filepath.Join(s.dir, "runs")); len(b) != want {
+			t.Fatal("engine runs", len(b), "want", want)
+		}
+	}
+	again := func(status, detail string, n int) {
+		t.Helper()
+		s.command("start")
+		s.waitPhase(t, "done")
+		if s.status != status || s.detail != detail {
+			t.Fatal(s.status, s.detail)
+		}
+		runs(n)
+	}
+	again("Already in the pool", "Made before with BS-RoFormer SW", 1) // nothing to do
+	s.mu.Lock()
+	s.pool = slices.DeleteFunc(s.pool, func(p poolSample) bool { return p.stem == "Bass" }) // taken out of the project
+	s.mu.Unlock()
+	again("1 stem added to the pool", "Made before with BS-RoFormer SW", 1) // from the file
+	s.command("opt 4")                                                      // one more is wanted: only that one is new
+	for i := 0; i < 100; i++ {
+		s.mu.Lock()
+		n := len(s.pool)
+		s.mu.Unlock()
+		if n >= 5 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	again("1 stem added to the pool", "", 2)
+	if l, _ := filepath.Glob(filepath.Join(music, "Samples", "steMPC", "*", "*.wav")); len(l) != 5 {
+		t.Fatal(l)
 	}
 	if left, _ := filepath.Glob(filepath.Join(s.dir, "work-*")); len(left) != 0 {
 		t.Fatal("left behind", left)

@@ -394,41 +394,6 @@ func (s *service) doDownload(ctx context.Context) error {
 	})
 }
 
-func (s *service) doSplit(ctx context.Context) error {
-	s.mu.Lock()
-	src, name, want, m := s.sample, s.name, s.model().wanted(s.off()), s.model()
-	taken := map[string]bool{}
-	for _, p := range s.pool {
-		taken[p.name] = true
-	}
-	s.mu.Unlock()
-	n, _, err := s.ask(ctx, "stop", nil, 4*time.Second)
-	if err == nil && n == 0 {
-		return errors.New("stop playback first")
-	} // no answer: go on, the stems are still saved
-	s.setLink(err == nil)
-	files, silent, err := separate(ctx, s.dir, m, want, src, stemsFolder(src, s.drives()), name, taken, func(p float64, left time.Duration, what string) {
-		detail := ""
-		if left > 0 {
-			detail = human(left) + " left"
-		}
-		s.show("work", fmt.Sprintf("%s  %d%%", what, int(p*100)), detail, p)
-	})
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.stems, s.pending = files, true
-	s.keepStems()
-	s.mu.Unlock()
-	note := ""
-	if len(silent) > 0 {
-		note = "Nothing heard in: " + strings.Join(silent, ", ")
-	}
-	s.finish(ctx, note)
-	return nil
-}
-
 // finish puts the last stems into the pool.
 func (s *service) finish(ctx context.Context, note string) {
 	s.show("work", "Adding to the sample pool", "", 0.99)

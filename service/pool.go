@@ -225,8 +225,8 @@ func (s *service) locate(p poolSample, found func(path string)) {
 	}()
 }
 
-// markStems finds out which samples are stems from here: a split's folder has the sample's name, and its files that name
-// and the stem's. The newest file of a name and length counts.
+// markStems finds out which samples are stems from here: a split's folder has the sample's name, and its files that name,
+// the stem's and the model's. The newest file of a name and length counts.
 func markStems(l []poolSample, drives []string) {
 	type file struct {
 		path, stem, from string
@@ -246,7 +246,7 @@ func markStems(l []poolSample, drives []string) {
 			}
 			stem, ok := strings.CutPrefix(name, base+" ")
 			if ok {
-				stems[name] = append(stems[name], file{p, numbered.ReplaceAllString(stem, ""), base, st.ModTime()})
+				stems[name] = append(stems[name], file{p, byModel.ReplaceAllString(numbered.ReplaceAllString(stem, ""), ""), base, st.ModTime()})
 			}
 		}
 	}
@@ -261,7 +261,10 @@ func markStems(l []poolSample, drives []string) {
 	}
 }
 
-var numbered = regexp.MustCompile(` \d+$`)
+var (
+	numbered = regexp.MustCompile(` \d+$`)
+	byModel  = regexp.MustCompile(` \(.*\)$`)
+)
 
 // play previews a sample of the list for the plugin that asked (there may be more than one). It doesn't pick it.
 func (s *service) play(i int, to string) {
