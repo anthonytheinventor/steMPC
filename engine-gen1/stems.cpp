@@ -1,0 +1,653 @@
+// BS-RoFormer stem splitter for 32-bit MPCs (Cortex-A17) with a PC build of the same arithmetic.
+// Reads the GGUF model steMPC uses (F16 weights). The weight matrices run as 32-bit float or as 8-bit.
+//
+//   stems <model.gguf> <in.wav> <out.wav> --chunk-size 176400 --overlap 1       split a file the way steMPC asks for it: writes
+//                                      out_stem_0.wav and on, in the model's order, and reports "NN %\r" after every chunk
+//   stems -make <F16.gguf> <8bit.gguf>                                          write the model with 8-bit weights
+//   stems <model.gguf> <in.wav> <out folder> [-8] [-t threads] [-s stem,stem]   split a file, for tests
+//   stems <model.gguf> <in.wav> <out folder> -dump [-8]                         first chunk's masks, for checking
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <time.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#else
+#include <immintrin.h>
+#endif
+#ifdef __linux__
+#include <sched.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
+[[noreturn]] static void die(const std::string &s) { fprintf(stderr, "%s\n", s.c_str()); exit(1); }
+static double now() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+
+struct Buf { // floats, 64-byte aligned
+    void *raw = nullptr; float *p = nullptr; size_t n = 0;
+    Buf() {} explicit Buf(size_t c) { get(c); }
+    Buf(const Buf &) = delete; Buf &operator=(const Buf &) = delete;
+    ~Buf() { free(raw); }
+    float *get(size_t c) { if (c > n) { free(raw); raw = calloc(c * 4 + 128, 1); if (!raw) die("not enough memory"); p = (float *)(((uintptr_t)raw + 63) & ~(uintptr_t)63); n = c; } return p; }
+};
+
+#include "kern8.h"
+
+// ---------------------------------------------------------------- four floats at a time, the same source on both
+typedef float f4 __attribute__((vector_size(16)));
+typedef int32_t i4 __attribute__((vector_size(16)));
+static inline f4 ld(const float *p) { f4 v; memcpy(&v, p, 16); return v; }
+static inline void st(float *p, f4 v) { memcpy(p, &v, 16); }
+static inline f4 all(float x) { return (f4){x, x, x, x}; }
+static inline f4 pick(i4 m, f4 a, f4 b) { return (f4)((m & (i4)a) | (~m & (i4)b)); }
+static inline f4 vmax(f4 a, f4 b) { return pick(a > b, a, b); }
+static inline f4 vmin(f4 a, f4 b) { return pick(a < b, a, b); }
+static inline f4 vabs(f4 a) { return (f4)((i4)a & 0x7fffffff); }
+static inline float hsum(f4 a) { return (a[0] + a[2]) + (a[1] + a[3]); }
+static inline i4 nearest(f4 z) { const i4 sg = (i4)z & (i4){INT32_MIN, INT32_MIN, INT32_MIN, INT32_MIN}; return __builtin_convertvector(z + (f4)(sg | (i4)all(.5f)), i4); } // halves away from zero
+static inline f4 vrecip(f4 x) {
+#if defined(__ARM_NEON)
+    float32x4_t v = (float32x4_t)x, r = vrecpeq_f32(v); r = vmulq_f32(r, vrecpsq_f32(v, r)); return (f4)vmulq_f32(r, vrecpsq_f32(v, r));
+#else
+    return 1.f / x;
+#endif
+}
+static inline f4 vexp(f4 x) {
+    x = vmin(vmax(x, all(-87.f)), all(88.f)); const i4 n = nearest(x * 1.44269504f); const f4 f = __builtin_convertvector(n, f4);
+    x = x - f * 0.693359375f; x = x + f * 2.12194440e-4f;
+    f4 p = all(1.9875691500e-4f); p = p * x + 1.3981999507e-3f; p = p * x + 8.3334519073e-3f; p = p * x + 4.1665795894e-2f; p = p * x + 1.6666665459e-1f; p = p * x + 5.0000001201e-1f;
+    p = x + x * x * p + 1.f; return (f4)((i4)p + (n << 23));
+}
+static inline f4 vsigmoid(f4 x) { return vrecip(1.f + vexp(-x)); }
+
+// ---------------------------------------------------------------- kernels
+// o[4][W] = sum over k of a[k][W] * x[k][4]
+#if defined(__ARM_NEON) && defined(__arm__)
+static void kern12(int kc, const float *a, const float *x, float *o) {
+    asm volatile(
+        "vmov.i32 q4, #0\n vmov.i32 q5, #0\n vmov.i32 q6, #0\n vmov.i32 q7, #0\n vmov.i32 q8, #0\n vmov.i32 q9, #0\n"
+        "vmov.i32 q10, #0\n vmov.i32 q11, #0\n vmov.i32 q12, #0\n vmov.i32 q13, #0\n vmov.i32 q14, #0\n vmov.i32 q15, #0\n"
+        "1:\n vld1.32 {d0-d1}, [%[x]:128]!\n vldmia %[a]!, {d2-d7}\n pld [%[a], #320]\n pld [%[x], #192]\n"
+        "vmla.f32 q4, q1, d0[0]\n vmla.f32 q5, q2, d0[0]\n vmla.f32 q6, q3, d0[0]\n"
+        "vmla.f32 q7, q1, d0[1]\n vmla.f32 q8, q2, d0[1]\n vmla.f32 q9, q3, d0[1]\n"
+        "vmla.f32 q10, q1, d1[0]\n vmla.f32 q11, q2, d1[0]\n vmla.f32 q12, q3, d1[0]\n subs %[k], %[k], #1\n"
+        "vmla.f32 q13, q1, d1[1]\n vmla.f32 q14, q2, d1[1]\n vmla.f32 q15, q3, d1[1]\n bne 1b\n"
+        "vstmia %[o]!, {d8-d15}\n vstmia %[o]!, {d16-d31}\n"
+        : [a] "+r"(a), [x] "+r"(x), [k] "+r"(kc), [o] "+r"(o)
+        :: "cc", "memory", "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15");
+}
+static void kern8(int kc, const float *a, const float *x, float *o) {
+    asm volatile(
+        "vmov.i32 q4, #0\n vmov.i32 q5, #0\n vmov.i32 q6, #0\n vmov.i32 q7, #0\n vmov.i32 q8, #0\n vmov.i32 q9, #0\n vmov.i32 q10, #0\n vmov.i32 q11, #0\n"
+        "1:\n vld1.32 {d0-d1}, [%[x]:128]!\n vldmia %[a]!, {d2-d5}\n pld [%[a], #256]\n pld [%[x], #192]\n"
+        "vmla.f32 q4, q1, d0[0]\n vmla.f32 q5, q2, d0[0]\n vmla.f32 q6, q1, d0[1]\n vmla.f32 q7, q2, d0[1]\n subs %[k], %[k], #1\n"
+        "vmla.f32 q8, q1, d1[0]\n vmla.f32 q9, q2, d1[0]\n vmla.f32 q10, q1, d1[1]\n vmla.f32 q11, q2, d1[1]\n bne 1b\n"
+        "vstmia %[o]!, {d8-d15}\n vstmia %[o]!, {d16-d23}\n"
+        : [a] "+r"(a), [x] "+r"(x), [k] "+r"(kc), [o] "+r"(o)
+        :: "cc", "memory", "q0", "q1", "q2", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11");
+}
+#else
+static void kern12(int kc, const float *a, const float *x, float *o) {
+    __m128 c[4][3]; for (auto &j : c) for (auto &v : j) v = _mm_setzero_ps();
+    for (int k = 0; k < kc; k++, a += 12, x += 4) { const __m128 a0 = _mm_load_ps(a), a1 = _mm_load_ps(a + 4), a2 = _mm_load_ps(a + 8);
+#define J(j) { const __m128 b = _mm_broadcast_ss(x + j); c[j][0] = _mm_fmadd_ps(a0, b, c[j][0]); c[j][1] = _mm_fmadd_ps(a1, b, c[j][1]); c[j][2] = _mm_fmadd_ps(a2, b, c[j][2]); }
+        J(0) J(1) J(2) J(3) }
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 3; i++) _mm_storeu_ps(o + j * 12 + i * 4, c[j][i]);
+}
+static void kern8(int kc, const float *a, const float *x, float *o) {
+    __m256 c[4]; for (auto &v : c) v = _mm256_setzero_ps();
+    for (int k = 0; k < kc; k++, a += 8, x += 4) { const __m256 q = _mm256_load_ps(a); for (int j = 0; j < 4; j++) c[j] = _mm256_fmadd_ps(q, _mm256_broadcast_ss(x + j), c[j]); }
+    for (int j = 0; j < 4; j++) _mm256_storeu_ps(o + j * 8, c[j]);
+}
+#endif
+
+// ---------------------------------------------------------------- matrix multiply, float
+#if defined(__arm__)
+constexpr int NB = 32; // the fastest on the One+
+#else
+constexpr int NB = 64;
+#endif
+struct Mat { // M outputs x K inputs, in panels of W outputs and chunks of KC inputs
+    int M = 0, K = 0, W = 12, KC = 256; Buf b;
+    int panels() const { return (M + W - 1) / W; }
+    float *at(int i, int k0, int kc) const { return b.p + (size_t)k0 * panels() * W + (size_t)i * W * kc; }
+    void shape(int m, int k, int w, int c) { M = m; K = k; W = w; KC = c; b.get((size_t)panels() * W * K); }
+    void rows(const float *s, size_t sd, int m, int k, int w = 12, int c = 256) { // s[m][k]
+        shape(m, k, w, c);
+        for (int k0 = 0; k0 < K; k0 += KC) { const int kc = std::min(KC, K - k0);
+            for (int i = 0; i < panels(); i++) { float *o = at(i, k0, kc);
+                for (int r = 0; r < W; r++) { const int row = i * W + r; const float *q = s + row * sd + k0; for (int j = 0; j < kc; j++) o[j * W + r] = row < M ? q[j] : 0; } } }
+    }
+    void cols8(const float *s, size_t sd, int m, int k, int c) { // s[k][m], m a multiple of 8
+        shape(m, k, 8, c);
+        for (int k0 = 0; k0 < K; k0 += KC) { const int kc = std::min(KC, K - k0);
+            for (int i = 0; i < panels(); i++) { float *o = at(i, k0, kc); for (int j = 0; j < kc; j++) memcpy(o + j * 8, s + (k0 + j) * sd + i * 8, 32); } }
+    }
+};
+static void pack4(const float *x, size_t xs, int cnt, int kc, float *o) {
+    int k = 0;
+    if (cnt == 4) { const float *a = x, *b = x + xs, *c = b + xs, *d = c + xs;
+        for (; k + 4 <= kc; k += 4) { const f4 p = ld(a + k), q = ld(b + k), r = ld(c + k), s = ld(d + k);
+            const f4 t0 = __builtin_shufflevector(p, q, 0, 4, 1, 5), t1 = __builtin_shufflevector(r, s, 0, 4, 1, 5), t2 = __builtin_shufflevector(p, q, 2, 6, 3, 7), t3 = __builtin_shufflevector(r, s, 2, 6, 3, 7);
+            st(o + k * 4, __builtin_shufflevector(t0, t1, 0, 1, 4, 5)); st(o + k * 4 + 4, __builtin_shufflevector(t0, t1, 2, 3, 6, 7)); st(o + k * 4 + 8, __builtin_shufflevector(t2, t3, 0, 1, 4, 5)); st(o + k * 4 + 12, __builtin_shufflevector(t2, t3, 2, 3, 6, 7)); } }
+    for (; k < kc; k++) for (int j = 0; j < 4; j++) o[k * 4 + j] = j < cnt ? x[j * xs + k] : 0;
+}
+// D[n][m] = sum over k of A[m][k] * X[n][k]
+static void gemm(const Mat &A, int N, const float *X, size_t xs, float *D, size_t ds, Buf &tmp) {
+    const int W = A.W, np = A.panels(); float *px = tmp.get((size_t)(NB + 4) * A.KC); alignas(32) float o[48];
+    for (int k0 = 0; k0 < A.K; k0 += A.KC) { const int kc = std::min(A.KC, A.K - k0);
+        for (int n0 = 0; n0 < N; n0 += NB) { const int nb = std::min(NB, N - n0);
+            for (int j = 0; j < nb; j += 4) pack4(X + (n0 + j) * xs + k0, xs, std::min(4, nb - j), kc, px + (size_t)j * kc);
+            for (int i = 0; i < np; i++) { const float *a = A.at(i, k0, kc); const int mr = std::min(W, A.M - i * W);
+                for (int j = 0; j < nb; j += 4) {
+                    if (W == 12) kern12(kc, a, px + (size_t)j * kc, o); else kern8(kc, a, px + (size_t)j * kc, o);
+                    for (int c = 0; c < std::min(4, nb - j); c++) { float *d = D + (n0 + j + c) * ds + i * W; const float *q = o + c * W; int r = 0;
+                        if (k0) { for (; r + 4 <= mr; r += 4) st(d + r, ld(d + r) + ld(q + r)); for (; r < mr; r++) d[r] += q[r]; }
+                        else { for (; r + 4 <= mr; r += 4) st(d + r, ld(q + r)); for (; r < mr; r++) d[r] = q[r]; } } } } } }
+}
+
+// ---------------------------------------------------------------- matrix multiply, 8-bit weights and inputs
+static float ALPHA = .5f;
+struct Mat8 { // M a multiple of 4, K a multiple of 32; one scale per output
+    int M = 0, K = 0; Buf b; std::vector<float> scale, pre; // pre: what each input is multiplied by, so that no loud channel takes up the whole range; empty: nothing
+    int8_t *p() const { return (int8_t *)b.p; }
+    void pack(const int8_t *n, int m, int k) { M = m; K = k; b.get((size_t)m * k / 4); for (int i = 0; i < m; i++) { int8_t *o = p() + (size_t)(i / 4) * 4 * k; for (int j = 0; j < k; j += 8) memcpy(o + slot(i % 4, j), n + (size_t)i * k + j, 8); } }
+    void rows(const float *w, int m, int k, const float *act) { std::vector<int8_t> n; reduce(w, m, k, act, n); pack(n.data(), m, k); }
+    void reduce(const float *w, int m, int k, const float *act, std::vector<int8_t> &out) { // act: how large each input gets
+        if (m % 4 || k % 32) die("a weight matrix has a size the 8-bit math can't take");
+        std::vector<float> v(w, w + (size_t)m * k); const float *s = v.data();
+        if (act) { double lg = 0; std::vector<float> z(k); pre.resize(k); for (int j = 0; j < k; j++) { float t = 1e-6f; for (int i = 0; i < m; i++) t = std::max(t, fabsf(w[(size_t)i * k + j])); z[j] = powf(std::max(act[j], 1e-4f), ALPHA) * powf(t, ALPHA - 1); lg += log(z[j]); }
+            const float g = (float)exp(-lg / k); for (int j = 0; j < k; j++) { z[j] *= g; pre[j] = 1 / z[j]; for (int i = 0; i < m; i++) v[(size_t)i * k + j] *= z[j]; } }
+        scale.resize(m); out.resize((size_t)m * k); std::vector<int> n(k);
+        for (int i = 0; i < m; i++) { const float *q = s + (size_t)i * k; float t = 1e-9f; for (int j = 0; j < k; j++) t = std::max(t, fabsf(q[j]));
+            for (float top = 127;;) { const float inv = top / t; int worst = 0; for (int j = 0; j < k; j++) n[j] = (int)(q[j] * inv + (q[j] < 0 ? -.5f : .5f));
+                for (int j = 0; j < k; j += 32) for (int l = 0; l < 8; l++) worst = std::max(worst, abs(n[j + l]) + abs(n[j + l + 8]) + abs(n[j + l + 16]) + abs(n[j + l + 24]));
+                if (worst <= 258) { scale[i] = 1 / inv; break; } top *= 257.f / worst; } // four products with an input of up to 127 must fit 16 bits
+            for (int j = 0; j < k; j++) out[(size_t)i * k + j] = (int8_t)n[j]; }
+    }
+};
+static inline void narrow(const i4 *a, int8_t *q) { // 16 whole numbers to bytes
+#if defined(__ARM_NEON)
+    vst1q_s8(q, vcombine_s8(vmovn_s16(vcombine_s16(vmovn_s32((int32x4_t)a[0]), vmovn_s32((int32x4_t)a[1]))), vmovn_s16(vcombine_s16(vmovn_s32((int32x4_t)a[2]), vmovn_s32((int32x4_t)a[3])))));
+#else
+    _mm_storeu_si128((__m128i *)q, _mm_packs_epi16(_mm_packs_epi32((__m128i)a[0], (__m128i)a[1]), _mm_packs_epi32((__m128i)a[2], (__m128i)a[3])));
+#endif
+}
+static float quant(const float *x, const float *pre, int k, int8_t *q, float top = 127) { // one scale per input vector; k a multiple of 16
+    f4 m[4]; for (auto &v : m) v = all(1e-9f);
+    if (pre) for (int j = 0; j < k; j += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + j + l * 4) * ld(pre + j + l * 4)));
+    else for (int j = 0; j < k; j += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + j + l * 4)));
+    const f4 u = vmax(vmax(m[0], m[1]), vmax(m[2], m[3])); const float t = std::max(std::max(u[0], u[1]), std::max(u[2], u[3])), s = top / t; i4 n[4];
+    if (pre) for (int j = 0; j < k; j += 16) { for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * ld(pre + j + l * 4) * s); narrow(n, q + j); }
+    else for (int j = 0; j < k; j += 16) { for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * s); narrow(n, q + j); }
+    return t / top;
+}
+// How many inputs go through a matrix at a time, for matrices 256, 512 and 1024 wide; how many go through the feed-forward part together; how many queries go through attention. All even.
+struct Sizes { int k256, k512, k1024, ff, att; };
+#if defined(__arm__)
+static Sizes SZ = {32, 16, 16, 16, 16}; // measured on the One+; the choice matters little (1 %)
+#else
+static Sizes SZ = {64, 64, 64, 64, 16};
+#endif
+constexpr int BIG = 64;
+// D[n][i] = A[i][k] * X[n][k].  While a panel of weights is in use, the kernel fetches the next one, so that no multiply waits for memory.
+// Results gather in one small block, 16 to a row, and leave a whole cache line at a time: the output rows lie so far apart that they would throw each other out of the cache.
+template <Kern KERN> static void gemm8k(const Mat8 &A, int N, const float *X, size_t xs, float *D, size_t ds, Buf &tmp) {
+    const int NB = A.K <= 256 ? SZ.k256 : A.K <= 512 ? SZ.k512 : SZ.k1024, K = A.K, k32 = K / 32, lines = K / 16;
+    int8_t *q = (int8_t *)tmp.get((size_t)(NB + 2) * K / 4 + 16); float sc[BIG + 2]; alignas(64) float O[BIG + 2][16]; alignas(16) int32_t o[8]; const float *pre = A.pre.empty() ? nullptr : A.pre.data();
+    for (int n0 = 0; n0 < N; n0 += NB) { const int nb = std::min(NB, N - n0);
+        for (int j = 0; j < nb; j++) sc[j] = quant(X + (n0 + j) * xs, pre, K, q + (size_t)j * K);
+        if (nb & 1) { memset(q + (size_t)nb * K, 0, K); sc[nb] = 0; }
+        for (int i = 0; i < A.M; i += 4) { const int8_t *a = A.p() + (size_t)i * K, *next = i + 4 < A.M ? a + (size_t)4 * K : A.p(); const f4 ws = ld(&A.scale[i]); const int at = i & 15; int line = 0;
+            for (int j = 0; j < nb; j += 2) { KERN(k32, a, q + (size_t)j * K, q + (size_t)(j + 1) * K, o, next + line * 64); line += k32; if (line >= lines) line = 0;
+                st(O[j] + at, __builtin_convertvector(*(const i4 *)o, f4) * (ws * sc[j])); st(O[j + 1] + at, __builtin_convertvector(*(const i4 *)(o + 4), f4) * (ws * sc[j + 1])); }
+            if (at == 12 || i + 4 == A.M) for (int j = 0; j < nb; j++) { float *d = D + (n0 + j) * ds + (i - at); for (int l = 0; l <= at; l += 4) st(d + l, ld(O[j] + l)); } } }
+}
+
+// ---------------------------------------------------------------- attention in whole numbers
+#if defined(__ARM_NEON)
+typedef int32x4_t w4; typedef int16x8_t w8;
+static inline w4 mulh(w4 a, w4 b) { return vqdmulhq_s32(a, b); } // a * b / 2^31
+static inline w4 ldi(const int32_t *p) { return vld1q_s32(p); }
+static inline w4 dupi(int32_t v) { return vdupq_n_s32(v); }
+static inline w4 maxi(w4 a, w4 b) { return vmaxq_s32(a, b); }
+static inline w4 subi(w4 a, w4 b) { return vsubq_s32(a, b); }
+static inline w4 up11(w4 a) { return vshlq_n_s32(a, 11); }
+static inline void sti(int32_t *p, w4 v) { vst1q_s32(p, v); }
+static inline w8 pack16(w4 a, w4 b) { return vcombine_s16(vqmovn_s32(a), vqmovn_s32(b)); }
+static inline w8 mulr(w8 a, w8 b) { return vqrdmulhq_s16(a, b); } // a * b / 2^15, rounded
+static inline w8 dups(int v) { return vdupq_n_s16((int16_t)v); }
+static inline w8 adds(w8 a, w8 b) { return vaddq_s16(a, b); }
+static inline w8 frac(w8 u) { return vshlq_n_s16(vandq_s16(u, vdupq_n_s16(2047)), 4); }
+static inline w8 down(w8 p, w8 u) { return vshlq_s16(p, vnegq_s16(vshrq_n_s16(u, 11))); } // p >> (u >> 11)
+static inline w8 lds(const int16_t *p) { return vld1q_s16(p); }
+static inline void bytes(int8_t *q, w8 a, w8 b) { vst1q_s8(q, vcombine_s8(vshrn_n_s16(a, 8), vshrn_n_s16(b, 8))); }
+#else
+typedef __m128i w4; typedef __m128i w8;
+static inline w4 mulh(w4 a, w4 b) { const __m128i e = _mm_srli_epi64(_mm_slli_epi64(_mm_mul_epi32(a, b), 1), 32), o = _mm_slli_epi64(_mm_mul_epi32(_mm_srli_epi64(a, 32), _mm_srli_epi64(b, 32)), 1); return _mm_blend_epi16(e, o, 0xcc); }
+static inline w4 ldi(const int32_t *p) { return _mm_loadu_si128((const __m128i *)p); }
+static inline w4 dupi(int32_t v) { return _mm_set1_epi32(v); }
+static inline w4 maxi(w4 a, w4 b) { return _mm_max_epi32(a, b); }
+static inline w4 subi(w4 a, w4 b) { return _mm_sub_epi32(a, b); }
+static inline w4 up11(w4 a) { return _mm_slli_epi32(a, 11); }
+static inline void sti(int32_t *p, w4 v) { _mm_storeu_si128((__m128i *)p, v); }
+static inline w8 pack16(w4 a, w4 b) { return _mm_packs_epi32(a, b); }
+static inline w8 mulr(w8 a, w8 b) { return _mm_mulhrs_epi16(a, b); }
+static inline w8 dups(int v) { return _mm_set1_epi16((int16_t)v); }
+static inline w8 adds(w8 a, w8 b) { return _mm_add_epi16(a, b); }
+static inline w8 frac(w8 u) { return _mm_slli_epi16(_mm_and_si128(u, _mm_set1_epi16(2047)), 4); }
+static inline w8 down(w8 p, w8 u) { const __m256i r = _mm256_srlv_epi32(_mm256_cvtepi16_epi32(p), _mm256_cvtepi16_epi32(_mm_srai_epi16(u, 11))); return _mm_packs_epi32(_mm256_castsi256_si128(r), _mm256_extracti128_si256(r, 1)); }
+static inline w8 lds(const int16_t *p) { return _mm_loadu_si128((const __m128i *)p); }
+static inline void bytes(int8_t *q, w8 a, w8 b) { _mm_storeu_si128((__m128i *)q, _mm_packs_epi16(_mm_srli_epi16(a, 8), _mm_srli_epi16(b, 8))); }
+#endif
+// scores o[0..n) times each key's own scale ks (as a share of 2^31) -> weights 0..127 in q, the largest always 127; c: how many powers of two one step is worth, times 2^31. n a multiple of 16. Returns the sum of q.
+// Rounding to 7 bits would drop the many small weights together. An ordered dither rounds neighbors differently, so that they keep their sum.
+static const int16_t dither[16] = {8, 136, 72, 200, 40, 168, 104, 232, 24, 152, 88, 216, 56, 184, 120, 248};
+static int softmax8(int32_t *o, const int32_t *ks, int32_t c, int n, int8_t *q) {
+    w4 m0 = dupi(INT32_MIN), m1 = m0, m2 = m0, m3 = m0;
+    for (int i = 0; i < n; i += 16) { const w4 a = mulh(up11(ldi(o + i)), ldi(ks + i)), b = mulh(up11(ldi(o + i + 4)), ldi(ks + i + 4)), d = mulh(up11(ldi(o + i + 8)), ldi(ks + i + 8)), e = mulh(up11(ldi(o + i + 12)), ldi(ks + i + 12));
+        m0 = maxi(m0, a); m1 = maxi(m1, b); m2 = maxi(m2, d); m3 = maxi(m3, e); sti(o + i, a); sti(o + i + 4, b); sti(o + i + 8, d); sti(o + i + 12, e); }
+    int32_t t[4]; sti(t, maxi(maxi(m0, m1), maxi(m2, m3))); const w4 top = dupi(std::max(std::max(t[0], t[1]), std::max(t[2], t[3]))), C = dupi(c); const w8 one = dups(32512), k1 = dups(-22493), k2 = dups(7541), k3 = dups(-1306), d0 = lds(dither), d1 = lds(dither + 8); int sum = 0;
+    for (int i = 0; i < n; i += 16) { const w8 u = pack16(mulh(subi(top, ldi(o + i)), C), mulh(subi(top, ldi(o + i + 4)), C)), v = pack16(mulh(subi(top, ldi(o + i + 8)), C), mulh(subi(top, ldi(o + i + 12)), C)); // how many powers of two under the largest, 2048 to one
+        const w8 f = frac(u), g = frac(v); w8 p = adds(mulr(f, k3), k2), r = adds(mulr(g, k3), k2); p = adds(mulr(p, f), k1); r = adds(mulr(r, g), k1); p = adds(mulr(p, f), one); r = adds(mulr(r, g), one); bytes(q + i, adds(down(p, u), d0), adds(down(r, v), d1)); }
+#if defined(__ARM_NEON)
+    int32x4_t s = vdupq_n_s32(0); for (int i = 0; i < n; i += 16) s = vpadalq_s16(s, vpaddlq_s8(vld1q_s8(q + i))); sti(t, s); sum = t[0] + t[1] + t[2] + t[3];
+#else
+    for (int i = 0; i < n; i++) sum += q[i];
+#endif
+    return sum;
+}
+// Queries and keys as bytes and values as floats, head by head without gaps: 6 KB of floats a row would push each other out of the cache before the attention gets to them.
+struct Att8 { Buf q, k, v, kt, vb, vt, a, s, ks, qd; std::vector<float> qs, kv, vm; int S = 0;
+    void open(int heads, int len) { S = len; const size_t n = (size_t)heads * (S + 1); q.get(n * 64 / 4 + 4); k.get(n * 64 / 4 + 4); v.get(n * 64); qs.resize(n); kv.resize(n); vm.assign((size_t)heads * 64, 1e-9f); }
+    void put(int h, int s, const float *qi, const float *ki, const float *vi) { // row s of head h
+        const size_t at = (size_t)h * (S + 1) + s; qs[at] = quant(qi, nullptr, 64, (int8_t *)q.p + at * 64); kv[at] = quant(ki, nullptr, 64, (int8_t *)k.p + at * 64, 64); // keys: +-64, so that four products fit 16 bits
+        float *o = v.p + at * 64, *m = &vm[(size_t)h * 64]; for (int j = 0; j < 64; j += 4) { const f4 x = ld(vi + j); st(o + j, x); st(m + j, vmax(ld(m + j), vabs(x))); } }
+};
+// head h -> o: S vectors of 64, os apart
+template <Kern KERN> static void attention8k(Att8 &w, int h, float *o, size_t os) {
+    const int S = w.S, P = (S + 31) / 32 * 32; constexpr int D = 64; const int QB = SZ.att; const size_t at0 = (size_t)h * (S + 1); int8_t *Q = (int8_t *)w.q.p + at0 * D, *K = (int8_t *)w.kt.get((size_t)P * D / 4), *V = (int8_t *)w.vb.get((size_t)P * D / 4); const int8_t *k = (const int8_t *)w.k.p + at0 * D; const float *v = w.v.p + at0 * D, *qs = &w.qs[at0], *kv = &w.kv[at0]; int8_t *VT = (int8_t *)w.vt.get((size_t)P * D / 4), *A = (int8_t *)w.a.get((size_t)(QB + 1) * P / 4 + 4), *QD = (int8_t *)w.qd.get((size_t)(QB + 1) * D + 4); int32_t *sc = (int32_t *)w.s.get((size_t)(QB + 1) * P), *ks = (int32_t *)w.ks.get(P);
+    float kt = 1e-9f; for (int s = 0; s < S; s++) kt = std::max(kt, kv[s]);
+    for (int s = 0; s < P; s += 8) { if (s + 8 <= S) turn_keys(k + (size_t)s * D, K + (size_t)s * D); else { alignas(16) int8_t t[8 * D] = {}; if (s < S) memcpy(t, k + (size_t)s * D, (size_t)(S - s) * D); turn_keys(t, K + (size_t)s * D); } }
+    for (int s = 0; s < P; s++) ks[s] = s < S ? (int32_t)std::min(2147483520.f, kv[s] / kt * 2147483648.f) : 0;
+    if (S & 1) memset(Q + (size_t)S * D, 0, D);
+    alignas(16) float vm[D], vi[D]; memcpy(vm, &w.vm[(size_t)h * D], sizeof vm); // values: one scale per output, +-64
+    for (int j = 0; j < D; j++) { vi[j] = 64 / vm[j]; vm[j] /= 64; }
+    for (int s = 0; s < S; s++) { const float *x = v + (size_t)s * D; for (int j = 0; j < D; j += 16) { i4 n[4]; for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * ld(vi + j + l * 4)); narrow(n, V + (size_t)s * D + j); } }
+    memset(V + (size_t)S * D, 0, (size_t)(P - S) * D);
+    for (int s = 0; s < P; s += 8) for (int j = 0; j < D; j += 8) { const int8_t *x = V + (size_t)s * D + j; int8_t *d0 = VT + (size_t)j * P, *d1 = d0 + (size_t)4 * P; // 8 x 8 bytes turned
+#if defined(__ARM_NEON)
+        const int8x8x2_t a = vtrn_s8(vld1_s8(x), vld1_s8(x + D)), b = vtrn_s8(vld1_s8(x + 2 * D), vld1_s8(x + 3 * D)), c = vtrn_s8(vld1_s8(x + 4 * D), vld1_s8(x + 5 * D)), d = vtrn_s8(vld1_s8(x + 6 * D), vld1_s8(x + 7 * D));
+#define T4(p, q, i) vtrn_s16(vreinterpret_s16_s8(p.val[i]), vreinterpret_s16_s8(q.val[i]))
+        const int16x4x2_t e = T4(a, b, 0), f = T4(a, b, 1), g = T4(c, d, 0), h = T4(c, d, 1);
+#define T8(p, q, i) vtrn_s32(vreinterpret_s32_s16(p.val[i]), vreinterpret_s32_s16(q.val[i]))
+        const int32x2x2_t r04 = T8(e, g, 0), r26 = T8(e, g, 1), r15 = T8(f, h, 0), r37 = T8(f, h, 1);
+#define PUT(p, r, z) vst1_s8(p + slot(r, s), vreinterpret_s8_s32(z))
+        PUT(d0, 0, r04.val[0]); PUT(d0, 1, r15.val[0]); PUT(d0, 2, r26.val[0]); PUT(d0, 3, r37.val[0]); PUT(d1, 0, r04.val[1]); PUT(d1, 1, r15.val[1]); PUT(d1, 2, r26.val[1]); PUT(d1, 3, r37.val[1]);
+#undef T4
+#undef T8
+#undef PUT
+#else
+        for (int r = 0; r < 8; r++) for (int e = 0; e < 8; e++) (r < 4 ? d0 : d1)[slot(r % 4, s + e)] = x[e * D + r];
+#endif
+    }
+    alignas(16) int32_t u[8];
+    for (int b = 0; b < S; b += QB) { const int c = std::min(QB, S - b); float n[BIG + 1];
+        for (int j = 0; j < c + (c & 1); j++) repeat_pairs(Q + (size_t)(b + j) * D, QD + (size_t)j * 4 * D);
+        for (int s = 0; s < P; s += 8) for (int j = 0; j < c; j += 2) { int32_t *x = sc + (size_t)j * P + s; score8(K + (size_t)s * D, QD + (size_t)j * 4 * D, QD + (size_t)(j + 1) * 4 * D, x, x + P, K + (size_t)(s + 8 < P ? s + 8 : 0) * D); }
+        for (int j = 0; j < c; j++) { int32_t *x = sc + (size_t)j * P; for (int s = S; s < P; s++) x[s] = 0; const int32_t f = (int32_t)std::min(2147483520.f, kt * qs[b + j] * (1.44269504f / 8) * 2147483648.f);
+            // the empty places at the end get the lowest score there is, not 0
+            int32_t keep[32]; for (int s = S; s < P; s++) keep[s - S] = ks[s], ks[s] = 2147483520, x[s] = -520192; int sum = softmax8(x, ks, f, P, A + (size_t)j * P); for (int s = S; s < P; s++) { ks[s] = keep[s - S]; sum -= A[(size_t)j * P + s]; A[(size_t)j * P + s] = 0; } n[j] = 1.f / sum; }
+        if (c & 1) memset(A + (size_t)c * P, 0, P);
+        alignas(64) float O[BIG + 2][16]; n[c] = 0;
+        for (int d = 0; d < D; d += 4) { const f4 z = ld(vm + d); const int at = d & 15; const int8_t *a = VT + (size_t)d * P, *next = d + 4 < D ? a + (size_t)4 * P : VT; int line = 0;
+            for (int j = 0; j < c; j += 2) { KERN(P / 32, a, A + (size_t)j * P, A + (size_t)(j + 1) * P, u, next + line * 64); line += P / 32; if (line >= P / 16) line = 0;
+                st(O[j] + at, __builtin_convertvector(*(const i4 *)u, f4) * (z * n[j])); st(O[j + 1] + at, __builtin_convertvector(*(const i4 *)(u + 4), f4) * (z * n[j + 1])); }
+            if (at == 12) for (int j = 0; j < c; j++) for (int l = 0; l < 16; l += 4) st(o + (size_t)(b + j) * os + d - 12 + l, ld(O[j] + l)); } }
+}
+static struct { const char *name; Kern f; decltype(&gemm8k<kern_plain>) gemm; decltype(&attention8k<kern_plain>) att; } kerns[] = { {"plain", kern_plain, gemm8k<kern_plain>, attention8k<kern_plain>},
+#if defined(__arm__)
+    {"ahead", kern_ahead, gemm8k<kern_ahead>, attention8k<kern_ahead>}, {"woven", kern_woven, gemm8k<kern_woven>, attention8k<kern_woven>},
+#endif
+};
+static auto *US = &kerns[0]; // the kernel in use; pick() times them and keeps the fastest
+
+// ---------------------------------------------------------------- functions
+static void softmax(float *r, int n, float scale) {
+    f4 m = all(-INFINITY); int i = 0; for (; i + 4 <= n; i += 4) m = vmax(m, ld(r + i)); float mx = std::max(std::max(m[0], m[1]), std::max(m[2], m[3])); for (; i < n; i++) mx = std::max(mx, r[i]);
+    f4 s = all(0); float sum = 0;
+    for (i = 0; i + 4 <= n; i += 4) { const f4 e = vexp((ld(r + i) - mx) * scale); st(r + i, e); s += e; }
+    if (i < n) { f4 t = all(0); for (int j = 0; i + j < n; j++) t[j] = r[i + j]; t = vexp((t - mx) * scale); for (int j = 0; i + j < n; j++) sum += r[i + j] = t[j]; }
+    sum = 1 / (sum + hsum(s)); for (i = 0; i + 4 <= n; i += 4) st(r + i, ld(r + i) * sum); for (; i < n; i++) r[i] *= sum;
+}
+// Several vectors go through each curve side by side: every step waits 8 cycles for the one before, and the others fill that time.
+static void gelu(float *y, int n) { // x * (1/2 + a polynomial in x held to +-3.6), at most 4e-4 off; n a multiple of 16
+    for (int i = 0; i < n; i += 16) { f4 x[4], c[4], s[4], p[4];
+        for (int j = 0; j < 4; j++) { x[j] = ld(y + i + j * 4); c[j] = vmin(vmax(x[j], all(-3.6f)), all(3.6f)); s[j] = c[j] * c[j]; }
+        for (int j = 0; j < 4; j++) p[j] = all(2.9006223e-05f) + s[j] * -5.4748575e-07f; for (int j = 0; j < 4; j++) p[j] = all(-6.46149739e-04f) + s[j] * p[j]; for (int j = 0; j < 4; j++) p[j] = all(8.02192007e-03f) + s[j] * p[j];
+        for (int j = 0; j < 4; j++) p[j] = all(-6.30356024e-02f) + s[j] * p[j]; for (int j = 0; j < 4; j++) p[j] = all(.396840864f) + s[j] * p[j]; for (int j = 0; j < 4; j++) p[j] = all(.5f) + c[j] * p[j];
+        for (int j = 0; j < 4; j++) st(y + i + j * 4, x[j] * p[j]); }
+}
+static void tanhs(float *y, const float *b, int n) { // tanh(y + b), at most 1e-4 off; n a multiple of 16
+    for (int i = 0; i < n; i += 16) { f4 x[4], s[4], p[4], q[4];
+        for (int j = 0; j < 4; j++) { x[j] = vmin(vmax(ld(y + i + j * 4) + ld(b + i + j * 4), all(-4.97f)), all(4.97f)); s[j] = x[j] * x[j]; }
+        for (int j = 0; j < 4; j++) p[j] = all(378.f) + s[j]; for (int j = 0; j < 4; j++) q[j] = all(3150.f) + s[j] * 28.f; for (int j = 0; j < 4; j++) p[j] = all(17325.f) + s[j] * p[j]; for (int j = 0; j < 4; j++) q[j] = all(62370.f) + s[j] * q[j];
+        for (int j = 0; j < 4; j++) p[j] = all(135135.f) + s[j] * p[j]; for (int j = 0; j < 4; j++) q[j] = vrecip(all(135135.f) + s[j] * q[j]); for (int j = 0; j < 4; j++) st(y + i + j * 4, x[j] * p[j] * q[j]); }
+}
+static void norm(const float *x, const float *g, float *y, int n) { // n a multiple of 4
+    f4 s[4] = {all(0), all(0), all(0), all(0)}; int i = 0; for (; i + 16 <= n; i += 16) for (int j = 0; j < 4; j++) { const f4 v = ld(x + i + j * 4); s[j] += v * v; } for (; i < n; i += 4) { const f4 v = ld(x + i); s[0] += v * v; }
+    const f4 q = all(1 / sqrtf(hsum((s[0] + s[1]) + (s[2] + s[3])) / n + 1e-12f)); for (i = 0; i < n; i += 4) st(y + i, ld(x + i) * q * ld(g + i));
+}
+
+// ---------------------------------------------------------------- the model file
+struct Gguf {
+    std::mutex mu; uint64_t kv0 = 0, kv1 = 0, nkv = 0;
+    void read(uint64_t at, void *p, size_t n, const std::string &what) { std::lock_guard<std::mutex> l(mu); if (fseek(f, (long)(base + at), SEEK_SET) || fread(p, 1, n, f) != n) die("can't read " + what); }
+    FILE *f; uint64_t base = 0; struct T { std::vector<uint64_t> d; uint32_t type; uint64_t off; }; std::map<std::string, T> t; std::map<std::string, uint64_t> kv;
+    template <class V> V num() { V v; if (fread(&v, sizeof v, 1, f) != 1) die("the model file ends early"); return v; }
+    std::string str() { const uint64_t n = num<uint64_t>(); if (n > 1 << 20) die("not a model file"); std::string s(n, 0); if (n && fread(&s[0], n, 1, f) != 1) die("the model file ends early"); return s; }
+    uint64_t val(uint32_t ty) { switch (ty) { case 0: case 1: case 7: return num<uint8_t>(); case 2: case 3: return num<uint16_t>(); case 4: case 5: case 6: return num<uint32_t>(); case 10: case 11: case 12: return num<uint64_t>(); case 8: str(); return 0; case 9: { const uint32_t e = num<uint32_t>(); const uint64_t n = num<uint64_t>(); for (uint64_t i = 0; i < n; i++) val(e); return n; } } die("not a model file"); }
+    explicit Gguf(const char *path) {
+        f = fopen(path, "rb"); if (!f) die(std::string("can't open ") + path);
+        if (num<uint32_t>() != 0x46554747) die("not a GGUF file"); num<uint32_t>(); const uint64_t nt = num<uint64_t>(), nk = num<uint64_t>(); if (nt > 100000 || nk > 10000) die("not a model file");
+        kv0 = ftell(f); for (uint64_t i = 0; i < nk; i++) { const std::string k = str(); const uint32_t ty = num<uint32_t>(); kv[k] = val(ty); }
+        kv1 = ftell(f); nkv = nk;
+        for (uint64_t i = 0; i < nt; i++) { const std::string n = str(); T x; const uint32_t nd = num<uint32_t>(); if (nd > 4) die("not a model file"); for (uint32_t d = 0; d < nd; d++) x.d.push_back(num<uint64_t>()); x.type = num<uint32_t>(); x.off = num<uint64_t>(); t[n] = x; }
+        const uint64_t a = kv.count("general.alignment") ? kv["general.alignment"] : 32; if (a != 32) die("the model file has an unusual layout"); base = ((uint64_t)ftell(f) + a - 1) / a * a;
+    }
+    std::vector<float> get(const std::string &n, size_t want) { // as floats, whatever the file has
+        auto i = t.find(n); if (i == t.end()) die("the model has no " + n); size_t c = 1; for (auto d : i->second.d) c *= d; if (c != want) die("wrong size: " + n);
+        std::vector<float> v(c); if (i->second.type == 0) { read(i->second.off, v.data(), c * 4, n); return v; }
+        if (i->second.type != 1) die("can't use the number format of " + n);
+        std::vector<uint16_t> h(c); read(i->second.off, h.data(), c * 2, n);
+        for (size_t j = 0; j < c; j++) { const uint32_t s = (h[j] & 0x8000u) << 16, m = h[j] & 0x7fffu; float x; if (m < 0x400) x = m * (1.f / 16777216.f); else { const uint32_t u = (m << 13) + (112u << 23); memcpy(&x, &u, 4); } uint32_t u; memcpy(&u, &x, 4); u |= s; memcpy(&v[j], &u, 4); }
+        return v;
+    }
+    bool bytes(const std::string &n) { auto i = t.find(n); return i != t.end() && i->second.type == 24; }
+    std::vector<int8_t> raw(const std::string &n, size_t want) { auto &i = t.at(n); size_t c = i.type == 0 ? 4 : i.type == 1 ? 2 : 1; if (i.type == 26) c = 4; for (auto d : i.d) c *= d; if (want && c != want) die("wrong size: " + n); std::vector<int8_t> v(c); read(i.off, v.data(), c, n); return v; }
+};
+// writes the model again with its large matrices in 8 bits: rows of bytes and, as <name>.scale, what each row is multiplied by
+static void make8(Gguf &m, const char *path) {
+    FILE *o = fopen(path, "wb"); if (!o) die(std::string("can't write ") + path); struct E { std::string n; std::vector<uint64_t> d; uint32_t type; std::string from; uint64_t off, size; }; std::vector<E> e; uint64_t off = 0;
+    auto add = [&](const std::string &n, const std::vector<uint64_t> &d, uint32_t ty, const std::string &from, uint64_t size) { e.push_back({n, d, ty, from, off, size}); off += (size + 31) / 32 * 32; };
+    for (auto &i : m.t) { const std::string &n = i.first; const auto &d = i.second.d; const bool w = i.second.type == 1 && d.size() == 2 && (n.compare(0, 9, "mask_est.") == 0 || (n.compare(0, 4, "blk.") == 0 && n.find("_gate.") == std::string::npos)); uint64_t c = 1; for (auto x : d) c *= x;
+        if (w) { add(n, d, 24, n, c); add(n + ".scale", {d[1]}, 0, n, d[1] * 4); } else add(n, d, i.second.type, n, c * (i.second.type == 1 ? 2 : 4)); }
+    auto u4 = [&](uint32_t v) { fwrite(&v, 4, 1, o); }; auto u8 = [&](uint64_t v) { fwrite(&v, 8, 1, o); }; u4(0x46554747); u4(3); u8(e.size()); u8(m.nkv); std::vector<char> h(m.kv1 - m.kv0); if (fseek(m.f, (long)m.kv0, SEEK_SET) || fread(h.data(), 1, h.size(), m.f) != h.size()) die("can't read the model"); fwrite(h.data(), 1, h.size(), o);
+    for (auto &x : e) { u8(x.n.size()); fwrite(x.n.data(), 1, x.n.size(), o); u4((uint32_t)x.d.size()); for (auto d : x.d) u8(d); u4(x.type); u8(x.off); }
+    const char zero[32] = {}; auto pad = [&] { const long p = ftell(o) % 32; if (p) fwrite(zero, 1, 32 - p, o); }; pad(); Mat8 q; std::vector<int8_t> b;
+    for (auto &x : e) { if (x.type == 24) { q.reduce(m.get(x.n, x.size).data(), (int)x.d[1], (int)x.d[0], nullptr, b); fwrite(b.data(), 1, b.size(), o); } else if (x.from != x.n) fwrite(q.scale.data(), 4, q.scale.size(), o); else { b = m.raw(x.n, 0); fwrite(b.data(), 1, b.size(), o); } pad(); }
+    if (ferror(o) || fclose(o)) die("could not write the whole file");
+}
+
+// ---------------------------------------------------------------- the model
+constexpr int DIM = 256, HID = 1024, HEADS = 8, DH = 64, IN = HEADS * DH, BANDS = 62, STEMS = 6, FFT = 2048, HOP = 512, BINS = FFT / 2 + 1, FEAT = BINS * 4;
+static const char *const stem_name[STEMS] = {"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"};
+static bool USE8 = false; static int NT = 4; static std::string PART = "qoifabt"; // which weights are 8-bit with -8
+static bool TUNE = false;
+static bool e8(char c) { return USE8 && PART.find(c) != std::string::npos; }
+
+struct Weight { // a weight matrix, in the form in use
+    Mat f; Mat8 q; bool eight = false; std::vector<float> *rec = nullptr;
+    void set(const std::vector<float> &v, int m, int k, bool e, const float *act = nullptr) { eight = e; if (e) q.rows(v.data(), m, k, act); else f.rows(v.data(), k, m, k); }
+    void load(Gguf &m, const std::string &n, int M, int K, bool e, const float *act = nullptr) { if (m.bytes(n)) { eight = true; q.scale = m.get(n + ".scale", M); q.pack(m.raw(n, (size_t)M * K).data(), M, K); } else set(m.get(n, (size_t)M * K), M, K, e, act); }
+    void mul(int N, const float *X, size_t xs, float *D, size_t ds, Buf &t) const {
+        if (rec) { static std::mutex mu; std::lock_guard<std::mutex> l(mu); for (int i = 0; i < N; i++) for (size_t j = 0; j < rec->size(); j++) (*rec)[j] = std::max((*rec)[j], fabsf(X[i * xs + j])); }
+        if (eight) US->gemm(q, N, X, xs, D, ds, t); else gemm(f, N, X, xs, D, ds, t); }
+};
+static bool CAL = false; static std::map<std::string, std::vector<float>> ACT; // the largest value seen at each input of each matrix
+struct Layer { Weight qkv, gate, out, in, ff; std::vector<float> g1, gateb, g2, inb, ffb;
+    void load(Gguf &m, const std::string &p) {
+        auto act = [&](const char *n) -> const float * { auto i = ACT.find(p + n); return CAL || i == ACT.end() ? nullptr : i->second.data(); };
+        g1 = m.get(p + "_attn_norm.weight", DIM); g2 = m.get(p + "_ff_norm.weight", DIM); gateb = m.get(p + "_attn_gate.bias", HEADS); inb = m.get(p + "_ff_in.bias", HID); ffb = m.get(p + "_ff_out.bias", DIM);
+        qkv.load(m, p + "_attn_qkv.weight", 3 * IN, DIM, e8('q'), act("q")); gate.set(m.get(p + "_attn_gate.weight", HEADS * DIM), HEADS, DIM, false); out.load(m, p + "_attn_out.weight", DIM, IN, e8('o'), act("o"));
+        in.load(m, p + "_ff_in.weight", HID, DIM, e8('i'), act("i")); ff.load(m, p + "_ff_out.weight", DIM, HID, e8('f'), act("f"));
+        if (CAL) { auto on = [&](Weight &w, const char *n, int k) { auto &v = ACT[p + n]; v.resize(k); w.rec = &v; }; on(qkv, "q", DIM); on(out, "o", IN); on(in, "i", DIM); on(ff, "f", HID); } }
+};
+enum { P_NORM, P_QKV, P_ATT, P_OUT, P_IN, P_GELU, P_FF, P_N }; static const char *const part_name[] = {"norm, gates, turning", "weights: qkv", "attention", "weights: out", "weights: ff in", "gelu", "weights: ff out"}; static double spent[P_N];
+static double cpu() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+struct Part { double t = cpu(), *d; explicit Part(double *p) : d(p) {} void to(int p) { const double n = cpu(); d[p] += n - t; t = n; } };
+struct Rope { std::vector<float> c, s; explicit Rope(int S) : c(S * DH / 2), s(S * DH / 2) { for (int t = 0; t < S; t++) for (int i = 0; i < DH / 2; i++) { const double a = t * pow(10000., -2. * i / DH); c[t * DH / 2 + i] = (float)cos(a); s[t * DH / 2 + i] = (float)sin(a); } } };
+struct Work { Buf x, n, qkv, gate, o, y, h, s, tmp; Mat K, V; Att8 a8; double part[P_N] = {}; };
+
+// x: G sequences of S tokens, changed in place
+static void layer(const Layer &L, const Rope &R, Work &w, int G, int S) {
+    // Every step works on a few rows that stay in the cache, not on the whole layer: that would be some 4 MB for each core, and the four share 1 MB.
+    const int N = G * S; const bool a8 = e8('t'); float *x = w.x.p, *n = w.n.get((size_t)BIG * DIM), *qkv = w.qkv.get((size_t)(a8 ? BIG : N) * 3 * IN), *gt = w.gate.get(N * HEADS), *o = w.o.get((size_t)N * IN), *y = w.y.get((size_t)BIG * DIM);
+    Part P(w.part); if (a8) w.a8.open(G * HEADS, S);
+    for (int a = 0; a < N; a += SZ.k256) { const int c = std::min(SZ.k256, N - a); float *qb = a8 ? qkv : qkv + (size_t)a * 3 * IN, *gb = gt + (size_t)a * HEADS;
+        for (int i = 0; i < c; i++) norm(x + (size_t)(a + i) * DIM, L.g1.data(), n + i * DIM, DIM);
+        P.to(P_NORM); L.qkv.mul(c, n, DIM, qb, 3 * IN, w.tmp); P.to(P_QKV); L.gate.mul(c, n, DIM, gb, HEADS, w.tmp);
+        for (int i = 0; i < c; i++) { const int t = (a + i) % S, g = (a + i) / S; const float *co = &R.c[t * DH / 2], *si = &R.s[t * DH / 2]; float *row = qb + (size_t)i * 3 * IN;
+            for (int h = 0; h < 2 * HEADS; h++) { float *r = row + h * DH;
+                for (int k = 0; k < DH; k += 8) { const f4 p = ld(r + k), q = ld(r + k + 4), a = __builtin_shufflevector(p, q, 0, 2, 4, 6), b = __builtin_shufflevector(p, q, 1, 3, 5, 7), C = ld(co + k / 2), D = ld(si + k / 2), u = a * C - b * D, v = b * C + a * D;
+                    st(r + k, __builtin_shufflevector(u, v, 0, 4, 1, 5)); st(r + k + 4, __builtin_shufflevector(u, v, 2, 6, 3, 7)); } }
+            for (int h = 0; h < HEADS; h += 4) st(gb + i * HEADS + h, vsigmoid(ld(gb + i * HEADS + h) + ld(&L.gateb[h])));
+            if (a8) for (int h = 0; h < HEADS; h++) w.a8.put(g * HEADS + h, t, row + h * DH, row + IN + h * DH, row + 2 * IN + h * DH); } }
+    P.to(P_NORM); constexpr int QB = 32; float *sc = a8 ? nullptr : w.s.get((size_t)QB * S);
+    for (int g = 0; g < G; g++) for (int h = 0; h < HEADS; h++) {
+        if (a8) { US->att(w.a8, g * HEADS + h, o + (size_t)g * S * IN + h * DH, IN); continue; }
+        const float *q = qkv + (size_t)g * S * 3 * IN + h * DH; w.K.rows(q + IN, 3 * IN, S, DH, 12, 384); w.V.cols8(q + 2 * IN, 3 * IN, DH, S, 384);
+        for (int t = 0; t < S; t += QB) { const int c = std::min(QB, S - t);
+            gemm(w.K, c, q + (size_t)t * 3 * IN, 3 * IN, sc, S, w.tmp); for (int i = 0; i < c; i++) softmax(sc + (size_t)i * S, S, 1.f / 8);
+            gemm(w.V, c, sc, S, o + (size_t)(g * S + t) * IN + h * DH, IN, w.tmp); } }
+    P.to(P_ATT);
+    for (int a = 0; a < N; a += SZ.k512) { const int c = std::min(SZ.k512, N - a); float *ob = o + (size_t)a * IN, *xb = x + (size_t)a * DIM;
+        for (int i = 0; i < c; i++) for (int h = 0; h < HEADS; h++) { float *r = ob + (size_t)i * IN + h * DH; const float v = gt[(a + i) * HEADS + h]; for (int k = 0; k < DH; k += 4) st(r + k, ld(r + k) * v); }
+        P.to(P_NORM); L.out.mul(c, ob, IN, y, DIM, w.tmp); P.to(P_OUT); for (int i = 0; i < c * DIM; i += 4) st(xb + i, ld(xb + i) + ld(y + i)); }
+    float *hd = w.h.get((size_t)BIG * HID);
+    for (int a = 0; a < N; a += SZ.ff) { const int c = std::min(SZ.ff, N - a);
+        for (int i = 0; i < c; i++) norm(x + (size_t)(a + i) * DIM, L.g2.data(), n + i * DIM, DIM);
+        P.to(P_NORM); L.in.mul(c, n, DIM, hd, HID, w.tmp); P.to(P_IN); for (int i = 0; i < c; i++) { float *r = hd + (size_t)i * HID; for (int k = 0; k < HID; k += 4) st(r + k, ld(r + k) + ld(&L.inb[k])); gelu(r, HID); }
+        P.to(P_GELU); L.ff.mul(c, hd, HID, y, DIM, w.tmp); P.to(P_FF); for (int i = 0; i < c; i++) { float *r = x + (size_t)(a + i) * DIM; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + i * DIM + k) + ld(&L.ffb[k])); } }
+    P.to(P_NORM);
+}
+static void threads(const std::function<void(int)> &f) { // the One+ keeps cores 2 and 3 for itself unless a thread asks for one
+    auto g = [&f](int i) {
+#if defined(__linux__) && defined(__arm__)
+        cpu_set_t c; CPU_ZERO(&c); CPU_SET(i % 4, &c); sched_setaffinity(0, sizeof c, &c);
+#endif
+        f(i); };
+    std::vector<std::thread> v; for (int i = 0; i < NT; i++) v.emplace_back(g, i); for (auto &t : v) t.join();
+}
+
+struct Model {
+    Gguf file; int depth, band[BANDS], start[BANDS]; std::vector<Layer> time, freq; std::vector<float> fin; struct Split { std::vector<float> g, b; Mat w; int n; } split[BANDS];
+    explicit Model(const char *path) : file(path) {
+        auto need = [&](const char *k, uint64_t v) { if (file.kv["bs_roformer." + std::string(k)] != v) die(std::string("this program can't run a model with another ") + k); };
+        need("dim", DIM); need("num_bands", BANDS); need("num_stems", STEMS); need("dim_head", DH); need("heads", HEADS); need("stft_n_fft", FFT); need("stft_hop_length", HOP); need("mlp_expansion_factor", 4); need("skip_connection", 0);
+        depth = (int)file.kv["bs_roformer.depth"]; int at = 0;
+        for (int b = 0; b < BANDS; b++) { const std::string p = "band_split." + std::to_string(b); Split &s = split[b]; s.n = (int)file.t[p + ".norm.weight"].d.at(0); band[b] = s.n; start[b] = at; at += s.n;
+            s.g = file.get(p + ".norm.weight", s.n); s.b = file.get(p + ".linear.bias", DIM); s.w.rows(file.get(p + ".linear.weight", (size_t)DIM * s.n).data(), s.n, DIM, s.n); }
+        if (at != FEAT) die("the model's bands don't add up");
+        if (file.bytes("blk.0.time_attn_qkv.weight")) USE8 = true;
+        time = std::vector<Layer>(depth); freq = std::vector<Layer>(depth);
+        for (int i = 0; i < depth; i++) { time[i].load(file, "blk." + std::to_string(i) + ".time"); freq[i].load(file, "blk." + std::to_string(i) + ".freq"); }
+        fin = file.get("final_norm.weight", DIM);
+    }
+    void block(int l, float *x, int T, std::vector<Work> &w, const Rope &Rt, const Rope &Rf) { std::atomic<int> a{0};
+        a = 0; threads([&](int id) { for (int b; (b = a++) < BANDS;) { float *q = w[id].x.get((size_t)T * DIM); for (int t = 0; t < T; t++) memcpy(q + t * DIM, x + (size_t)(t * BANDS + b) * DIM, DIM * 4);
+                layer(time[l], Rt, w[id], 1, T); for (int t = 0; t < T; t++) memcpy(x + (size_t)(t * BANDS + b) * DIM, q + t * DIM, DIM * 4); } });
+            constexpr int G = 2; a = 0; threads([&](int id) { for (int t; (t = a.fetch_add(G)) < T;) { const int g = std::min(G, T - t); const size_t n = (size_t)g * BANDS * DIM; float *q = w[id].x.get((size_t)G * BANDS * DIM); memcpy(q, x + (size_t)t * BANDS * DIM, n * 4); layer(freq[l], Rf, w[id], g, BANDS); memcpy(x + (size_t)t * BANDS * DIM, q, n * 4); } });
+    }
+    void tune(const float *x, int T, std::vector<Work> &w) { // tries sizes on the first block and keeps what the processor spends least time on
+        static const Sizes tries[] = {{32, 32, 32, 32, 16}, {64, 16, 32, 16, 8}, {16, 64, 64, 16, 32}, {48, 48, 64, 32, 24}, {64, 32, 16, 16, 8}, {32, 16, 32, 8, 16}, {48, 64, 48, 16, 32}, {32, 32, 32, 32, 16}}; // here ff is third, k1024 fourth
+        const Rope Rt(T), Rf(BANDS); double best[4] = {1e9, 1e9, 1e9, 1e9}; Sizes b = SZ; puts("sizes: qkv, out, feed-forward together and its last matrix, attention; seconds of processor time");
+        for (const Sizes &t : tries) { SZ = {t.k256, t.k512, t.ff, t.k1024, t.att}; for (auto &q : w) for (double &p : q.part) p = 0; std::vector<float> y(x, x + (size_t)T * BANDS * DIM); const double t0 = now(); block(0, y.data(), T, w, Rt, Rf); const double el = now() - t0; double p[P_N] = {}; for (auto &q : w) for (int i = 0; i < P_N; i++) p[i] += q.part[i];
+            const double c[4] = {p[P_QKV], p[P_OUT], p[P_IN] + p[P_GELU] + p[P_FF], p[P_ATT]}; printf("  %2d %5.2f   %2d %5.2f   %2d %2d %5.2f   %2d %5.2f   whole block %.2f s\n", SZ.k256, c[0], SZ.k512, c[1], SZ.ff, SZ.k1024, c[2], SZ.att, c[3], el); fflush(stdout);
+            if (c[0] < best[0]) best[0] = c[0], b.k256 = SZ.k256; if (c[1] < best[1]) best[1] = c[1], b.k512 = SZ.k512; if (c[2] < best[2]) best[2] = c[2], b.ff = SZ.ff, b.k1024 = SZ.k1024; if (c[3] < best[3]) best[3] = c[3], b.att = SZ.att; }
+        SZ = b; TUNE = false; for (auto &q : w) for (double &p : q.part) p = 0; printf("kept: %d, %d, %d %d, %d\n", b.k256, b.k512, b.ff, b.k1024, b.att); fflush(stdout);
+    }
+    // in[T][FEAT] -> x[T][BANDS][DIM]
+    void body(const float *in, int T, float *x, std::vector<Work> &w) {
+        const Rope Rt(T), Rf(BANDS); std::atomic<int> a{0};
+        threads([&](int id) { Buf q; for (int b; (b = a++) < BANDS;) { const Split &s = split[b]; float *n = q.get((size_t)T * s.n), *y = w[id].y.get((size_t)T * DIM); for (int t = 0; t < T; t++) norm(in + (size_t)t * FEAT + start[b], s.g.data(), n + (size_t)t * s.n, s.n);
+            gemm(s.w, T, n, s.n, y, DIM, w[id].tmp); for (int t = 0; t < T; t++) for (int k = 0; k < DIM; k += 4) st(x + (size_t)(t * BANDS + b) * DIM + k, ld(y + t * DIM + k) + ld(&s.b[k])); } });
+        if (TUNE) tune(x, T, w);
+        for (int l = 0; l < depth; l++) block(l, x, T, w, Rt, Rf);
+        a = 0; threads([&](int) { for (int t; (t = a++) < T;) for (int b = 0; b < BANDS; b++) { float *r = x + (size_t)(t * BANDS + b) * DIM; norm(r, fin.data(), r, DIM); } });
+    }
+    // one stem's mask, x[T][BANDS][DIM] -> out[T][FEAT]; its weights are read, used and dropped
+    void head(int stem, const float *x, int T, float *out, std::vector<Work> &w) {
+        std::atomic<int> a{0};
+        threads([&](int id) { Work &k = w[id]; for (int b; (b = BANDS - 1 - a++) >= 0;) { const int n = band[b]; float *q = k.x.get((size_t)T * DIM), *hd = k.o.get((size_t)T * HID), *y = k.qkv.get((size_t)T * 2 * n);
+            const std::string p = "mask_est." + std::to_string(stem) + ".freq." + std::to_string(b) + ".mlp."; Weight A, B; A.load(file, p + "0.weight", HID, DIM, e8('a')); B.load(file, p + "2.weight", 2 * n, HID, e8('b')); const std::vector<float> ab = file.get(p + "0.bias", HID), bb = file.get(p + "2.bias", 2 * n);
+            for (int t = 0; t < T; t++) memcpy(q + t * DIM, x + (size_t)(t * BANDS + b) * DIM, DIM * 4);
+            A.mul(T, q, DIM, hd, HID, k.tmp); for (int t = 0; t < T; t++) { tanhs(hd + (size_t)t * HID, ab.data(), HID); }
+            B.mul(T, hd, HID, y, 2 * n, k.tmp); for (int t = 0; t < T; t++) { const float *r = y + (size_t)t * 2 * n; float *o = out + (size_t)t * FEAT + start[b]; for (int i = 0; i < n; i += 4) st(o + i, (ld(r + i) + ld(&bb[i])) * vsigmoid(ld(r + n + i) + ld(&bb[n + i]))); } } });
+    }
+};
+
+// ---------------------------------------------------------------- short-time Fourier transform
+typedef std::complex<float> cf;
+struct Fft { std::vector<cf> w; std::vector<int> r; float win[FFT];
+    Fft() : w(FFT / 2), r(FFT) { for (int i = 0; i < FFT / 2; i++) w[i] = cf((float)cos(-2 * M_PI * i / FFT), (float)sin(-2 * M_PI * i / FFT)); for (int i = 0, b = 11; i < FFT; i++) { int v = 0; for (int j = 0; j < b; j++) v |= ((i >> j) & 1) << (b - 1 - j); r[i] = v; } for (int i = 0; i < FFT; i++) win[i] = (float)(.5 - .5 * cos(2 * M_PI * i / FFT)); }
+    void run(cf *d, bool inv) const { for (int i = 0; i < FFT; i++) if (i < r[i]) std::swap(d[i], d[r[i]]);
+        for (int len = 2; len <= FFT; len <<= 1) { const int h = len / 2, s = FFT / len; for (int i = 0; i < FFT; i += len) for (int j = 0; j < h; j++) { const cf q = w[j * s], z = d[i + j + h]; const float wi = inv ? -q.imag() : q.imag(); const cf t(z.real() * q.real() - z.imag() * wi, z.real() * wi + z.imag() * q.real()), u = d[i + j]; d[i + j] = u + t; d[i + j + h] = u - t; } } }
+};
+static const Fft fft;
+// both channels in one transform; out[T][FEAT]: bin by bin, left re im, right re im
+static void stft(const float *a, int n, int T, float *out) { // a: interleaved stereo
+    std::atomic<int> k{0}; threads([&](int) { std::vector<cf> d(FFT); for (int t; (t = k++) < T;) {
+        for (int i = 0; i < FFT; i++) { int s = t * HOP + i - FFT / 2; if (s < 0) s = -s; if (s >= n) s = 2 * n - 2 - s; s = std::min(std::max(s, 0), n - 1); d[i] = cf(a[2 * s] * fft.win[i], a[2 * s + 1] * fft.win[i]); }
+        fft.run(d.data(), false); float *o = out + (size_t)t * FEAT; for (int b = 0; b < BINS; b++) { const cf p = d[b], q = std::conj(d[(FFT - b) % FFT]), l = (p + q) * .5f, r = (p - q) * cf(0, -.5f); o[4 * b] = l.real(); o[4 * b + 1] = l.imag(); o[4 * b + 2] = r.real(); o[4 * b + 3] = r.imag(); } } });
+}
+static void istft(const float *spec, const float *mask, int T, int n, float *out) { // spec times mask -> interleaved stereo
+    std::vector<float> fr((size_t)T * FFT * 2); std::atomic<int> k{0};
+    threads([&](int) { std::vector<cf> d(FFT); for (int t; (t = k++) < T;) { const float *s = spec + (size_t)t * FEAT, *m = mask + (size_t)t * FEAT;
+        for (int b = 0; b < BINS; b++) { cf l = cf(s[4 * b], s[4 * b + 1]) * cf(m[4 * b], m[4 * b + 1]), r = cf(s[4 * b + 2], s[4 * b + 3]) * cf(m[4 * b + 2], m[4 * b + 3]); if (b == 0) l = r = 0; if (b == BINS - 1) l = l.real(), r = r.real(); // no DC, as the model wants
+            d[b] = l + cf(0, 1) * r; if (b && b < BINS - 1) d[FFT - b] = std::conj(l) + cf(0, 1) * std::conj(r); }
+        fft.run(d.data(), true); float *o = &fr[(size_t)t * FFT * 2]; for (int i = 0; i < FFT; i++) { const float w = fft.win[i] / FFT; o[2 * i] = d[i].real() * w; o[2 * i + 1] = d[i].imag() * w; } } });
+    std::vector<float> ws(n, 0.f); memset(out, 0, (size_t)n * 8);
+    for (int t = 0; t < T; t++) for (int i = 0; i < FFT; i++) { const int s = t * HOP + i - FFT / 2; if (s < 0 || s >= n) continue; const float *o = &fr[(size_t)t * FFT * 2]; out[2 * s] += o[2 * i]; out[2 * s + 1] += o[2 * i + 1]; ws[s] += fft.win[i] * fft.win[i]; }
+    for (int s = 0; s < n; s++) if (ws[s] > 1e-8f) { out[2 * s] /= ws[s]; out[2 * s + 1] /= ws[s]; }
+}
+
+// ---------------------------------------------------------------- WAV files
+struct WavIn { // 44.1 kHz, read piece by piece as interleaved stereo
+    FILE *f; int ty = 0, ch = 0, by = 0; int64_t data = 0; int n = 0;
+    explicit WavIn(const char *path) : f(fopen(path, "rb")) {
+        if (!f) die(std::string("can't open ") + path);
+        char id[12]; if (fread(id, 1, 12, f) != 12 || memcmp(id, "RIFF", 4) || memcmp(id + 8, "WAVE", 4)) die("not a WAV file");
+        fseeko(f, 0, SEEK_END); const int64_t size = ftello(f); uint8_t fm[40] = {}; int64_t len = -1;
+        for (int64_t at = 12; at + 8 <= size;) {
+            char c[4]; uint32_t k; if (fseeko(f, at, SEEK_SET) || fread(c, 1, 4, f) != 4 || fread(&k, 4, 1, f) != 1) break;
+            if (!memcmp(c, "fmt ", 4)) { const uint32_t m = std::min<uint32_t>(k, 40); if (fread(fm, 1, m, f) != m) die("damaged WAV file"); }
+            else if (!memcmp(c, "data", 4)) { data = at + 8; len = std::min<int64_t>(k, size - data); break; }
+            at += 8 + (int64_t)k + (k & 1); }
+        ty = fm[0] | fm[1] << 8; if (ty == 0xfffe) ty = fm[24] | fm[25] << 8;
+        ch = fm[2] | fm[3] << 8; const int sr = fm[4] | fm[5] << 8 | fm[6] << 16, bits = fm[14] | fm[15] << 8; by = bits / 8;
+        const bool ok = ty == 1 ? bits == 16 || bits == 24 || bits == 32 : ty == 3 && bits == 32;
+        if (!ok || sr != 44100 || ch < 1 || ch > 2) die("needs a 44.1 kHz WAV, 16, 24 or 32 bits, mono or stereo");
+        if (len < 0) die("no audio in the WAV file");
+        const int64_t c = len / (by * ch); if (c > 1 << 28) die("the sample is too long"); n = (int)c;
+    }
+    void get(int from, int c, float *o) {
+        std::vector<uint8_t> d((size_t)c * ch * by);
+        if (fseeko(f, data + (int64_t)from * ch * by, SEEK_SET) || fread(d.data(), 1, d.size(), f) != d.size()) die("can't read the sample");
+        for (int i = 0; i < c; i++) for (int e = 0; e < 2; e++) {
+            const uint8_t *p = &d[((size_t)i * ch + std::min(e, ch - 1)) * by]; float v;
+            if (ty == 3) memcpy(&v, p, 4); else { int32_t x = 0; for (int b = 0; b < by; b++) x |= (int32_t)((uint32_t)p[b] << (32 - by * 8 + 8 * b)); v = x * (1.f / 2147483648.f); }
+            o[2 * i + e] = v; }
+    }
+};
+struct WavOut { // 32-bit float stereo of a known length, written as it is made
+    FILE *f; std::string path;
+    WavOut(const std::string &p, size_t n) : f(fopen(p.c_str(), "wb")), path(p) {
+        if (!f) die("can't write " + path);
+        const uint32_t b = (uint32_t)(n * 8); auto u4 = [&](uint32_t v) { fwrite(&v, 4, 1, f); }; auto u2 = [&](uint16_t v) { fwrite(&v, 2, 1, f); };
+        fwrite("RIFF", 1, 4, f); u4(36 + b); fwrite("WAVEfmt ", 1, 8, f); u4(16); u2(3); u2(2); u4(44100); u4(44100 * 8); u2(8); u2(32); fwrite("data", 1, 4, f); u4(b); }
+    void put(const float *a, size_t n) { if (fwrite(a, 8, n, f) != n) die("can't write the stems: the drive is full or gone"); }
+    void close() { if (fflush(f) || ferror(f) || fclose(f)) die("can't write the stems: the drive is full or gone"); }
+};
+
+#ifdef __linux__
+static int hottest() { int m = 0; for (int i = 0; i < 6; i++) { char p[80]; snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/temp", i); if (FILE *f = fopen(p, "r")) { int t; if (fscanf(f, "%d", &t) == 1) m = std::max(m, t / 1000); fclose(f); } } return m; }
+static int mem_free() { int kb = 1 << 30; if (FILE *f = fopen("/proc/meminfo", "r")) { char l[128]; while (fgets(l, sizeof l, f)) if (sscanf(l, "MemAvailable: %d", &kb) == 1) break; fclose(f); } return kb / 1024; }
+static void guard() { // stops by itself before the machine gets too hot or runs out of memory
+    setpriority(PRIO_PROCESS, 0, 10);
+    std::thread([] { for (;; sleep(1)) { const int t = hottest(), m = mem_free();
+        if (t >= 90) { fprintf(stderr, "\nthe processor is too hot (%d C)\n", t); _exit(3); }
+        if (m < 200) { fprintf(stderr, "\nmemory is running out (%d MB free)\n", m); _exit(3); } } }).detach();
+}
+static void state() { rusage r; getrusage(RUSAGE_SELF, &r); printf("  %d C, %d MB of memory free, this program used %ld MB at most, %.0f s of processor time\n", hottest(), mem_free(), r.ru_maxrss / 1024, (double)(r.ru_utime.tv_sec + r.ru_stime.tv_sec)); }
+#else
+static void guard() {}
+static void state() {}
+#endif
+
+static void pick(bool say) { // the fastest kernel on this machine
+    Buf a(8192), x(1024); alignas(16) int32_t o[8]; int best = 0; double bt = 1e9; for (int i = 0; i < 32768; i++) ((int8_t *)a.p)[i] = (int8_t)(i % 100 - 50); memset(x.p, 1, 4096); const int8_t *A = (int8_t *)a.p, *X = (int8_t *)x.p;
+    for (int k = 0; k < (int)(sizeof kerns / sizeof *kerns); k++) { double t = 1e9; for (int n = 0; n < 5; n++) { const double b = cpu(); for (int m = 0; m < 1500; m++) kerns[k].f(8, A + (m & 7) * 1024, X + (m & 3) * 512, X + (m & 3) * 512 + 256, o, A + ((m + 1) & 7) * 1024); t = std::min(t, cpu() - b); }
+        if (say) printf("kernel %-8s %.2f billion multiply-adds a second\n", kerns[k].name, 1500. * 2048 / std::max(t, 1e-9) * 1e-9); if (t < bt) bt = t, best = k; }
+    US = &kerns[best];
+}
+// where the parts start; the last one ends with the sample
+constexpr int CHUNK = 176400, FADE = 14336;
+static std::vector<int> places(int n) { std::vector<int> at{0}; while (at.back() + CHUNK < n) at.push_back(std::min(at.back() + CHUNK - FADE, n - CHUNK)); return at; }
+
+int main(int c, char **v) {
+    if (c == 4 && !strcmp(v[1], "-make")) { Gguf m(v[2]); make8(m, v[3]); return 0; }
+    if (c < 4) die("stems <model.gguf> <in.wav> <out.wav> --chunk-size 176400 --overlap 1");
+    bool dump = false, plain = false; std::string only, calf; const std::string to = v[3];
+    for (int i = 4; i < c; i++) { const std::string a = v[i]; const bool more = i + 1 < c;
+        if (a == "--chunk-size" && more) { if (atoi(v[++i]) != CHUNK) die("the parts must be 176400 samples long"); plain = true; }
+        else if (a == "--overlap" && more) { if (atoi(v[++i]) != 1) die("the overlap must be 1"); plain = true; }
+        else if (a == "-8") USE8 = true; else if (a == "-dump") dump = true; else if (a == "-tune") TUNE = true;
+        else if (a == "-p" && more) PART = v[++i]; else if (a == "-a" && more) ALPHA = (float)atof(v[++i]);
+        else if ((a == "-cal" || a == "-c") && more) { CAL |= a == "-cal"; calf = v[++i]; }
+        else if (a == "-t" && more) NT = atoi(v[++i]); else if (a == "-s" && more) only = v[++i]; else die("unknown option " + a); }
+    if (const char *e = getenv("BSR_THREADS")) if (plain) NT = atoi(e);
+    if (const char *e = getenv("BSR_STEMS")) if (plain) only = e; // only these, by number: "0,3"; the others take time too
+    if (const char *e = getenv("BSR_XFADE")) if (plain && atoi(e) != FADE) die("the crossfade must be 14336 samples long");
+    if (NT < 1 || NT > 64) die("needs 1 to 64 threads");
+    guard();
+    static const char kinds[] = "qoif"; static const int sizes[] = {DIM, IN, DIM, HID};
+    if (FILE *f = calf.empty() ? nullptr : fopen(calf.c_str(), "rb")) { for (int l = 0; l < 24; l++) for (int k = 0; k < 4; k++) { auto &a = ACT["blk." + std::to_string(l / 2) + (l & 1 ? ".freq" : ".time") + kinds[k]]; a.resize(sizes[k]); if (fread(a.data(), 4, sizes[k], f) != (size_t)sizes[k]) die("the scale file is too short"); } fclose(f); } else if (!calf.empty() && !CAL) die("can't open " + calf);
+    double t0 = now(); WavIn in(v[2]); if (in.n < 1) die("the sample is empty");
+    // a sample shorter than one transform is split with silence after it, which isn't written
+    const int real = in.n, n = std::max(real, FFT);
+    pick(!plain); Model m(v[1]);
+    if (!plain) printf("model ready in %.1f s, %s weights, %d threads; %.1f s of audio\n", now() - t0, USE8 ? "8-bit" : "float", NT, real / 44100.), fflush(stdout);
+    std::vector<int> want; for (int s = 0; s < STEMS; s++) if (only.empty() || ("," + only + ",").find("," + (plain ? std::to_string(s) : std::string(stem_name[s])) + ",") != std::string::npos) want.push_back(s);
+    if (want.empty()) die("no such stem");
+    std::vector<WavOut> out;
+    if (!dump && !CAL) for (int s : want) out.emplace_back(plain ? to.substr(0, to.size() - (to.size() > 4 && to.compare(to.size() - 4, 4, ".wav") == 0 ? 4 : 0)) + "_stem_" + std::to_string(s) + ".wav" : to + "/" + stem_name[s] + ".wav", real);
+    std::vector<Work> w(NT); const std::vector<int> at = places(n); std::vector<std::vector<float>> tail(want.size(), std::vector<float>(FADE * 2)); t0 = now();
+    for (size_t k = 0; k < at.size(); k++) {
+        const int s0 = at[k], len = std::min(CHUNK, n - s0), T = 1 + len / HOP; const bool last = k + 1 == at.size();
+        // this part is written from where the last one's crossfade starts to where its own starts
+        const int from = k ? at[k - 1] + CHUNK - FADE - s0 : 0, till = last ? len : CHUNK - FADE;
+        Buf spec((size_t)T * FEAT), x((size_t)T * BANDS * DIM), mask((size_t)T * FEAT); std::vector<float> a((size_t)len * 2, 0.f);
+        in.get(s0, std::min(len, real - s0), a.data()); stft(a.data(), len, T, spec.p); m.body(spec.p, T, x.p, w); if (CAL) continue;
+        for (size_t i = 0; i < want.size(); i++) { m.head(want[i], x.p, T, mask.p, w);
+            if (dump) { FILE *f = fopen((to + "/mask" + std::to_string(want[i]) + ".f32").c_str(), "wb"); if (!f) die("can't write the masks"); fwrite(mask.p, 4, (size_t)T * FEAT, f); fclose(f); continue; }
+            istft(spec.p, mask.p, T, len, a.data()); std::vector<float> &e = tail[i];
+            if (k) for (int j = 0; j < FADE; j++) { const float g = (j + .5f) / FADE; for (int s = 0; s < 2; s++) { float &o = a[2 * (size_t)(from + j) + s]; o = e[2 * j + s] * (1 - g) + o * g; } }
+            out[i].put(&a[2 * (size_t)from], (size_t)(std::min(till, real - s0) - from));
+            if (!last) memcpy(e.data(), &a[2 * (size_t)till], FADE * 8); }
+        if (dump) return 0;
+        if (plain) { if (last) for (WavOut &o : out) o.close(); printf("%3d %%\r", (int)(100 * (k + 1) / at.size())); }
+        else { printf("chunk %zu of %zu, %.1f s\n", k + 1, at.size(), now() - t0); state(); }
+        fflush(stdout); }
+    if (plain) return 0;
+    double all_ = 0; for (auto &q : w) for (int i = 0; i < P_N; i++) spent[i] += q.part[i], all_ += q.part[i]; for (int i = 0; i < P_N; i++) printf("  %-22s %5.1f s %4.1f %%\n", part_name[i], spent[i], 100 * spent[i] / all_);
+    if (CAL) { FILE *f = fopen(calf.c_str(), "wb"); if (!f) die("can't write " + calf); for (int l = 0; l < 24; l++) for (int k = 0; k < 4; k++) fwrite(ACT["blk." + std::to_string(l / 2) + (l & 1 ? ".freq" : ".time") + kinds[k]].data(), 4, sizes[k], f); fclose(f); printf("scales written\n"); return 0; }
+    for (WavOut &o : out) o.close();
+    printf("done in %.1f s\n", now() - t0);
+    return 0;
+}
