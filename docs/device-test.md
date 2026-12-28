@@ -10,7 +10,7 @@ Do this with the zip GitHub built, on an empty project, before every release. Ti
 **Models**
 - [ ] The list shows the first four, everything else that is installed, and View more; the figures at the top are right
 - [ ] A drag scrolls, a flick runs on, a tap opens the model's page, and BACK returns to the same place in the list
-- [ ] Download a second model: it is used at once, and SPLIT offers its stems. SELECT switches back
+- [ ] Get a second model from its row: percent shows there, and it doesn't take over. Select switches, and SPLIT offers its stems
 - [ ] REMOVE asks first; KEEP keeps; removing frees the room shown, and the model in use falls back to another
 
 **Splitting**

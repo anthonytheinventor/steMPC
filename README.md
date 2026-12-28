@@ -40,7 +40,7 @@ sample, switch whenever you like, and keep the one that sounds best to you.
 - **Yours to keep.** The stems are 24-bit WAVs, also kept in `Samples/steMPC` on the sample's drive. Your original is never changed.
 - **Private.** Your samples never leave the MPC.
 
-<p align="center"><img src="docs/screenshots/splitting.png" width="760" alt="A split at 35%, with 28 seconds left and a cancel button"></p>
+<p align="center"><img src="docs/screenshots/splitting.png" width="760" alt="A split at 36%, with 27 seconds left and a cancel button"></p>
 
 ## Install
 
