@@ -3,13 +3,16 @@
 Do this with the zip GitHub built, on an empty project, before every release. Tick what you saw, not what you expect.
 
 **First use**
-- [ ] The plugin is listed as Superior SteMPC and opens with its own screen
-- [ ] The screen asks for the model; the download shows progress and finishes; Cancel and restarting it carry on
+- [ ] The plugin is listed as steMPC and goes on a drum track as an insert effect; the track sounds the same with it on
+- [ ] SPLIT sends you to the MODELS tab; the download shows progress and finishes; Cancel and restarting it carry on
 - [ ] Before the second MPC restart the screen asks for one; afterwards that line is gone
 
 **Splitting**
 - [ ] Folders open, UP goes back, PREVIOUS and NEXT change pages, the picked sample is highlighted
 - [ ] 6 stems: files are in the Stems folder and **in the sample pool**, with the right names, and they play
+- [ ] POOL lists the project's samples; one picked there can be played and split
+- [ ] PLAY and STOP PREVIEW: a sample before the split, each stem after it
+- [ ] Stems from a split before the restart go in with ADD TO POOL after it
 - [ ] 4 stems, vocal + music, and one "only" split
 - [ ] A song with vocals and guitar
 - [ ] Press SPLIT while the sequence plays: playback stops

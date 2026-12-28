@@ -1,7 +1,7 @@
-{ "id": "superior-stempc", "name": "Superior SteMPC", "author": "jhirn", "repo": "jhirn/superior-steMPC",
-  "kind": "instrument",
+{ "id": "stempc", "name": "steMPC", "author": "jhirn", "repo": "jhirn/superior-steMPC",
+  "kind": "effect",
   "style": "utility",
   "tags": ["ai", "sampling", "vocal", "drums", "files"],
   "license": "MIT",
   "summary": "Splits a sample into up to 6 stems on the MPC and adds them to the sample pool. Not for use during playback. Downloads a 350 MB model on first use and adds a controller script outside its folder, which needs one MPC restart. Requires MPC OS 3.11 with Unverified Controller Scripts on. Gen2 only.",
-  "asset_pattern": "Superior-SteMPC-*-mpc-aarch64.zip" }
+  "asset_pattern": "steMPC-*-mpc-aarch64.zip" }

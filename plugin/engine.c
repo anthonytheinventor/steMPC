@@ -1,16 +1,18 @@
-/* The Superior SteMPC plugin: only a screen. The work happens in stemmerd (../service), a process of its own, so nothing it does
- * can disturb MPC's audio. A thread here reads the service's state file and starts the service when it isn't running;
- * taps become short messages to its socket. Silent. */
+/* The steMPC plugin: a screen and a preview player on a track's insert. The work happens in stemmerd (../service), a process
+ * of its own, so nothing it does can disturb MPC's audio. A thread here reads the service's state file and starts the
+ * service when it isn't running; taps become short messages to its socket. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 #include <fcntl.h>
 #include <pthread.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -18,15 +20,25 @@
 #include "engine.h"
 #include "plugin_dir.h"
 
-#define RUN_DIR "/run/superior-stempc"
+#define RUN_DIR "/run/stempc"
 #define ROWS 8
 #define TXT 128
+#define FADE 256 /* frames, so a stopped preview doesn't click */
+
+enum { T_STATUS, T_DETAIL, T_PATH, T_PAGE, T_SAMPLE, T_ABOUT, T_DLTEXT, T_MNAME, T_MABOUT, T_MSIZE, T_MLICENCE, T_COUNT };
+static const char *TEXTS[T_COUNT] = {"status", "detail", "path", "page", "sample", "about", "dltext", "mname", "mabout", "msize", "mlicence"};
 
 typedef struct {
-    char status[TXT], detail[TXT], path[TXT], page[TXT], sample[TXT], about[TXT], row[ROWS][TXT];
-    int on[ROWS], phase;
-    float progress;
+    char text[T_COUNT][TXT], row[ROWS][TXT], playto[24];
+    int on[ROWS], phase, dl, source, preview;
+    float progress, dlprogress;
 } view_t;
+
+/* a preview: 16-bit stereo at 44.1 kHz. The worker loads it, the audio thread plays it and hands the old one back. */
+typedef struct {
+    int frames, pos;
+    int16_t pcm[];
+} clip_t;
 
 typedef struct {
     pthread_mutex_t mu;
@@ -35,9 +47,14 @@ typedef struct {
     unsigned rev;
     view_t v;
     int sock;
+    char id[24]; /* tells this instance's previews from another's */
+    clip_t *_Atomic next, *_Atomic dead;
+    clip_t *cur; /* the audio thread's */
+    atomic_int stop, playing;
 } st_t;
 
-static const char *PHASES[] = {"model", "download", "ready", "work", "done", "error"};
+static const char *PHASES[] = {"model", "ready", "work", "done", "saved", "error"};
+static const char *DLS[] = {"none", "busy", "installed"};
 
 static void send_cmd(st_t *s, const char *c) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
@@ -57,7 +74,7 @@ static void start_service(void) {
     snprintf(exe, sizeof exe, "%s/stemmerd", dir);
     if (access(exe, X_OK)) return;
     /* its own systemd unit, without MPC's LD_PRELOAD; it outlives MPC restarts and leaves by itself when idle */
-    char *argv[] = {"systemd-run", "--collect", "--quiet", "--unit=superior-stempc", exe, NULL};
+    char *argv[] = {"systemd-run", "--collect", "--quiet", "--unit=stempc", exe, NULL};
     char *envp[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -80,14 +97,15 @@ static void parse(char *b, view_t *v) {
         char *e = strchr(l, '=');
         if (!e) continue;
         *e++ = 0;
-        if (!strcmp(l, "status")) put(v->status, e);
-        else if (!strcmp(l, "detail")) put(v->detail, e);
-        else if (!strcmp(l, "path")) put(v->path, e);
-        else if (!strcmp(l, "page")) put(v->page, e);
-        else if (!strcmp(l, "sample")) put(v->sample, e);
-        else if (!strcmp(l, "about")) put(v->about, e);
-        else if (!strcmp(l, "progress")) v->progress = strtof(e, NULL);
-        else if (!strcmp(l, "phase")) {
+        for (int i = 0; i < T_COUNT; i++) if (!strcmp(l, TEXTS[i])) put(v->text[i], e);
+        if (!strcmp(l, "progress")) v->progress = strtof(e, NULL);
+        else if (!strcmp(l, "dlprogress")) v->dlprogress = strtof(e, NULL);
+        else if (!strcmp(l, "source")) v->source = atoi(e);
+        else if (!strcmp(l, "preview")) v->preview = atoi(e);
+        else if (!strcmp(l, "playto")) snprintf(v->playto, sizeof v->playto, "%s", e);
+        else if (!strcmp(l, "dl")) {
+            for (int i = 0; i < 3; i++) if (!strcmp(e, DLS[i])) v->dl = i;
+        } else if (!strcmp(l, "phase")) {
             for (int i = 0; i < 6; i++) if (!strcmp(e, PHASES[i])) v->phase = i;
         } else if (!strncmp(l, "row", 3) && l[3] >= '1' && l[3] < '1' + ROWS) {
             int i = l[3] - '1';
@@ -97,9 +115,39 @@ static void parse(char *b, view_t *v) {
     }
 }
 
+static clip_t *load_clip(void) {
+    clip_t *c = NULL;
+    struct stat st;
+    int fd = open(RUN_DIR "/preview.raw", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    if (!fstat(fd, &st) && st.st_size >= 4 && st.st_size < 64 << 20 && (c = malloc(sizeof *c + st.st_size))) {
+        size_t n = 0;
+        ssize_t r;
+        while (n < (size_t)st.st_size && (r = read(fd, (char *)c->pcm + n, st.st_size - n)) > 0) n += r;
+        c->frames = (int)(n / 4);
+        c->pos = 0;
+    }
+    close(fd);
+    return c;
+}
+
+/* follow the service's preview number: a new one for this instance starts, any change stops what plays */
+static void follow_preview(st_t *s, const view_t *v, int *was) {
+    free(atomic_exchange(&s->dead, NULL));
+    if (v->preview == *was) return;
+    *was = v->preview;
+    if (v->preview && !strcmp(v->playto, s->id)) {
+        clip_t *c = load_clip();
+        if (!c) return;
+        atomic_store(&s->stop, 0);
+        atomic_store(&s->playing, 1);
+        free(atomic_exchange(&s->next, c));
+    } else atomic_store(&s->stop, 1);
+}
+
 static void *worker(void *p) {
     st_t *s = p;
-    int since = 1000, tries = 0;
+    int since = 1000, tries = 0, preview = -1, played = 0;
     for (;;) {
         pthread_mutex_lock(&s->mu);
         int quit = s->quit;
@@ -121,10 +169,14 @@ static void *worker(void *p) {
             parse(b, &v);
         } else {
             v.phase = 5;
-            strcpy(v.status, tries > 3 ? "The stemmer service didn't start" : "Starting");
+            strcpy(v.text[T_STATUS], tries > 3 ? "The stemmer service didn't start" : "Starting");
         }
+        if (preview < 0) preview = v.preview; /* one that was playing before this instance existed */
+        follow_preview(s, &v, &preview);
+        int playing = atomic_load(&s->playing);
         pthread_mutex_lock(&s->mu);
-        if (memcmp(&v, &s->v, sizeof v)) { s->v = v; s->rev++; }
+        if (memcmp(&v, &s->v, sizeof v) || playing != played) { s->v = v; s->rev++; }
+        played = playing;
         pthread_mutex_unlock(&s->mu);
         struct timespec t = {0, 150000000};
         nanosleep(&t, NULL);
@@ -137,7 +189,9 @@ static void *create(const char *d) {
     if (!s) return NULL;
     pthread_mutex_init(&s->mu, NULL);
     s->v.phase = 5;
-    strcpy(s->v.status, "Starting");
+    strcpy(s->v.text[T_STATUS], "Starting");
+    static atomic_int count;
+    snprintf(s->id, sizeof s->id, "%d-%d", (int)getpid(), atomic_fetch_add(&count, 1));
     s->sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     pthread_attr_t a; /* an ordinary thread even when MPC creates us from a real-time one */
     struct sched_param sp = {0};
@@ -158,6 +212,9 @@ static void destroy(void *i) {
     pthread_mutex_unlock(&s->mu);
     if (s->started) pthread_join(s->th, NULL);
     if (s->sock >= 0) close(s->sock);
+    free(atomic_load(&s->next));
+    free(atomic_load(&s->dead));
+    free(s->cur);
     pthread_mutex_destroy(&s->mu);
     free(s);
 }
@@ -166,7 +223,7 @@ static void midi(void *i, const uint8_t *m, int n) { (void)i, (void)m, (void)n; 
 
 static void set_param(void *inst, const char *key, const char *val) {
     st_t *s = inst;
-    char c[32];
+    char c[48];
     if (!strcmp(key, "split")) {
         pthread_mutex_lock(&s->mu);
         s->split = atoi(val);
@@ -174,11 +231,29 @@ static void set_param(void *inst, const char *key, const char *val) {
         pthread_mutex_unlock(&s->mu);
         return;
     }
+    if (!strcmp(key, "source")) {
+        int n = atoi(val);
+        pthread_mutex_lock(&s->mu);
+        int same = n == s->v.source;
+        pthread_mutex_unlock(&s->mu);
+        if (!same || n == 0) { /* POOL again reads it again */
+            snprintf(c, sizeof c, "source %d", n);
+            send_cmd(s, c);
+        }
+        return;
+    }
     if (atof(val) < 0.5) return; /* the rest are taps */
     if (!strncmp(key, "row_", 4)) {
         snprintf(c, sizeof c, "row %d", atoi(key + 4));
         send_cmd(s, c);
-    } else if (!strcmp(key, "up")) send_cmd(s, "up");
+    } else if (!strcmp(key, "play")) {
+        snprintf(c, sizeof c, "play %s", s->id);
+        send_cmd(s, c);
+    } else if (!strcmp(key, "halt")) {
+        atomic_store(&s->stop, 1);
+        send_cmd(s, "stop");
+    } else if (!strcmp(key, "addpool")) send_cmd(s, "pool");
+    else if (!strcmp(key, "up")) send_cmd(s, "up");
     else if (!strcmp(key, "prev")) send_cmd(s, "page -1");
     else if (!strcmp(key, "next")) send_cmd(s, "page 1");
     else if (!strcmp(key, "download")) send_cmd(s, "download");
@@ -200,27 +275,44 @@ static int get_param(void *inst, const char *key, char *b, int n) {
     else if (!strcmp(key, "split")) r = snprintf(b, n, "%d", s->split);
     else if (!strcmp(key, "phase")) r = snprintf(b, n, "%d", v->phase);
     else if (!strcmp(key, "progress")) r = snprintf(b, n, "%.4f", v->progress);
-    else if (!strcmp(key, "status")) t = v->status;
-    else if (!strcmp(key, "detail")) t = v->detail;
-    else if (!strcmp(key, "path")) t = v->path;
-    else if (!strcmp(key, "page")) t = v->page;
-    else if (!strcmp(key, "sample")) t = v->sample;
-    else if (!strcmp(key, "about")) t = v->about;
+    else if (!strcmp(key, "dlprogress")) r = snprintf(b, n, "%.4f", v->dlprogress);
+    else if (!strcmp(key, "source")) r = snprintf(b, n, "%d", v->source);
+    else if (!strcmp(key, "dl")) r = snprintf(b, n, "%d", v->dl);
+    else if (!strcmp(key, "playing")) r = snprintf(b, n, "%d", atomic_load(&s->playing));
     else if (!strncmp(key, "row_", 4) && key[4] >= '1' && key[4] < '1' + ROWS) {
         int i = key[4] - '1';
         if (!key[5]) t = v->row[i];
         else if (!strcmp(key + 5, "_on")) r = snprintf(b, n, "%d", v->on[i]);
     } else if (!strcmp(key, "up") || !strcmp(key, "prev") || !strcmp(key, "next") || !strcmp(key, "start") || !strcmp(key, "cancel") ||
-               !strcmp(key, "download")) r = snprintf(b, n, "0");
+               !strcmp(key, "download") || !strcmp(key, "play") || !strcmp(key, "halt") || !strcmp(key, "addpool")) r = snprintf(b, n, "0");
+    else for (int i = 0; i < T_COUNT; i++) if (!strcmp(key, TEXTS[i])) t = v->text[i];
     if (t) r = snprintf(b, n, "%s", *t ? t : " ");
     pthread_mutex_unlock(&s->mu);
     return r;
 }
 
-static void render(void *inst, int16_t *out, int frames) {
-    (void)inst;
-    memset(out, 0, sizeof(int16_t) * 2 * frames);
+/* The track's audio passes through untouched; a preview is added on top. */
+static void process(void *inst, const int16_t *in, int16_t *out, int frames) {
+    st_t *s = inst;
+    memcpy(out, in, sizeof(int16_t) * 2 * frames);
+    if (atomic_load(&s->next) && (!s->cur || !atomic_load(&s->dead))) {
+        if (s->cur) atomic_store(&s->dead, s->cur);
+        s->cur = atomic_exchange(&s->next, NULL);
+    }
+    clip_t *c = s->cur;
+    if (!c || c->pos >= c->frames) return;
+    if (atomic_load(&s->stop) && c->frames - c->pos > FADE) c->frames = c->pos + FADE;
+    for (int i = 0; i < frames && c->pos < c->frames; i++, c->pos++) {
+        int left = c->frames - c->pos;
+        for (int k = 0; k < 2; k++) {
+            int x = c->pcm[c->pos * 2 + k];
+            if (left < FADE) x = x * left / FADE;
+            x += out[i * 2 + k];
+            out[i * 2 + k] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+        }
+    }
+    if (c->pos >= c->frames && !atomic_load(&s->next)) atomic_store(&s->playing, 0);
 }
 
-static const mpc_engine_t ENGINE = {create, destroy, midi, set_param, get_param, render, NULL, NULL};
+static const mpc_engine_t ENGINE = {create, destroy, midi, set_param, get_param, NULL, process, NULL};
 const mpc_engine_t *mpc_engine(void) { return &ENGINE; }

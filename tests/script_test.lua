@@ -1,7 +1,7 @@
--- Runs script/superiorStempc.lua against a stand-in for MPC. Usage: lua tests/script_test.lua
+-- Runs script/stempc.lua against a stand-in for MPC. Usage: lua tests/script_test.lua
 local files, pool, popup, stopped, timer, order = {}, { ["Kick"] = true }, "No Popup", 0, nil, {}
 local failAdd = false
-superiorStempc = {
+stempc = {
 	timer = {
 		Start = function(ms)
 			timer = ms
@@ -25,6 +25,12 @@ mpc = {
 			end
 			pool[n] = true
 			order[#order + 1] = p .. "|" .. n
+		end,
+		GetSampleMetadata = function(n)
+			if n == "Odd" then
+				error("no")
+			end
+			return { filepath = "/x/" .. n .. ".wav", channels = 2 }
 		end,
 		GetSampleNames = function()
 			local t = {}
@@ -54,8 +60,8 @@ io_, os_ = io, os
 io, os = nil, nil -- MPC has neither
 print_ = print
 print = function() end
-dofile("script/superiorStempc.lua")
-local s, D = superiorStempc, "/nvme/MPC Documents/Devices/Superior SteMPC/"
+dofile("script/stempc.lua")
+local s, D = stempc, "/nvme/MPC Documents/Devices/steMPC/"
 local function hex(x)
 	return (x:gsub(".", function(c)
 		return string.format("%02x", c:byte())
@@ -119,6 +125,29 @@ eq(files[D .. "pool-answer"], "e;1;stop;end", "stopped")
 files[D .. "pool-job"] = "f;stop;end"
 s.HandleTimer()
 eq(stopped, 1, "already stopped")
+pool = { ["My Kick"] = true }
+files[D .. "pool-job"] = "l;list;end"
+run()
+local list = files[D .. "pool-answer"]
+assert(list:find("^l;1;" .. hex("My Kick") .. ","), list)
+assert(
+	list:find(hex("filepath") .. "=" .. hex("/x/My Kick.wav"), 1, true) and list:find(hex("channels") .. "=32", 1, true),
+	list
+)
+pool = { Odd = true }
+files[D .. "pool-job"] = "m;list;end"
+run()
+eq(files[D .. "pool-answer"], "m;1;" .. hex("Odd") .. ";end", "a sample MPC can't describe")
+pool = {}
+files[D .. "pool-job"] = "n;list;end"
+run()
+eq(files[D .. "pool-answer"], "n;0;-;end", "an empty pool")
+for i = 1, 45 do
+	pool["S" .. i] = true
+end
+files[D .. "pool-job"] = "o;list;end"
+run()
+eq(files[D .. "pool-answer"]:match("^o;(%d+);"), "45", "more than one tick's worth")
 files[D .. "pool-job"] = "p;ping;end"
 s.HandleTimer()
 eq(files[D .. "pool-answer"], "p;1;ping;end", "ping")

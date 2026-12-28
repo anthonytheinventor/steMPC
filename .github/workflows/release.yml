@@ -41,7 +41,7 @@ jobs:
       - name: Keep the zip with this run
         uses: actions/upload-artifact@v7
         with:
-          name: superior-stempc
+          name: stempc
           path: |
             dist/*-mpc-*.zip
             dist/SHA256SUMS
@@ -51,7 +51,7 @@ jobs:
         with:
           subject-path: |
             dist/*-mpc-*.zip
-            dist/superior-stempc.so
+            dist/stempc.so
             dist/stemmerd
             dist/bs_roformer-cli
       - name: Verify the attestation, as a user would

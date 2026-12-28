@@ -1,4 +1,4 @@
-#  superior-stempc tasks:  `mise tasks` to list,  `mise run <task>` to run.  The plugin tasks need Docker.
+#  stempc tasks:  `mise tasks` to list,  `mise run <task>` to run.  The plugin tasks need Docker.
 #  Personal settings go in mise.local.toml (gitignored).
 
 [tools]
@@ -36,7 +36,7 @@ echo "built build/stemmerd ($VERSION)"
 [tasks."build:plugin"]
 description = "Build the plugin and its screen artwork (Docker)"
 sources = ["plugin/*"]
-outputs = ["plugin/build/aarch64/superior-stempc.so"]
+outputs = ["plugin/build/aarch64/stempc.so"]
 run = 'bash "$(tools/openmpc.sh)/tools/build_port.sh" plugin/vst.json aarch64'
 
 [tasks.preview]
@@ -44,14 +44,14 @@ description = "Draw the plugin's screen to tmp/page_*.png, one picture per state
 depends = ["build:plugin"]
 run = '''
 docker run --rm -e HOME=/tmp -v "$PWD":/w -v "$(tools/openmpc.sh)":/mv:ro -w /w mpc-vst-html-art \
-  python3 /mv/tools/studio.py preview "plugin/build/skin/Pragmatic Idealist - VST - Superior SteMPC/Plugin Skins" -o tmp/page_%d.png
+  python3 /mv/tools/studio.py preview "plugin/build/skin/Pragmatic Idealist - VST - steMPC/Plugin Skins" -o tmp/page_%d.png
 '''
 
 # ------------------------------------------------------------- test & lint ---
 
 [tasks.test]
 description = "Run all tests (no hardware needed)"
-depends = ["test:service", "test:script", "test:plugin"]
+depends = ["test:service", "test:script", "test:plugin", "test:preview"]
 
 [tasks."test:service"]
 run = "go test -C service -race ./..."
@@ -63,6 +63,13 @@ run = "mise exec -- lua tests/script_test.lua"
 [tasks."test:plugin"]
 description = "Open MPC's offline plugin test, on arm64 Linux (Docker)"
 run = 'bash "$(tools/openmpc.sh)/tools/test_port.sh" plugin/vst.json aarch64'
+
+[tasks."test:preview"]
+description = "The plugin's audio: pass-through and previews (Docker)"
+run = '''
+docker run --rm -v "$PWD":/w:ro -v "$(tools/openmpc.sh)":/mv:ro gcc:14 sh -c \
+  'gcc -g -fsanitize=address,undefined -Wall -I/mv/wrapper /w/tests/preview_test.c /w/plugin/engine.c -o /t -lpthread -lm && /t'
+'''
 
 [tasks.lint]
 description = "go vet, gofmt, luac syntax, stylua"
@@ -91,24 +98,26 @@ run = '''
 set -eu
 O=$(tools/openmpc.sh)
 VERSION=$(cat VERSION)
-mkdir -p dist/script dist/licenses
-cp script/superiorStempc.lua script/superiorStempc.ini dist/script/
-cp LICENSE dist/licenses/superior-stempc.txt
-cp build/engine/LICENSE dist/licenses/BSRoformer.cpp.txt
-cp build/ggml/LICENSE dist/licenses/ggml.txt
-cp build/stemmerd build/bs_roformer-cli plugin/build/aarch64/superior-stempc.so dist/
-python "$O/tools/release.py" --so dist/superior-stempc.so --skin "plugin/build/skin/Pragmatic Idealist - VST - Superior SteMPC" \
-  --entry plugin/build/pluginlist-entry.xml --version "${VERSION%%-*}" --id superior-stempc --repo "$STEMMER_REPO" --license MIT \
-  --extra dist/stemmerd:stemmerd --extra dist/bs_roformer-cli:bs_roformer-cli --extra dist/script:script --extra dist/licenses:licenses \
+mkdir -p dist tmp
+S=$(mktemp -d tmp/stage.XXXXXX) # a fresh folder, so nothing from an earlier build gets in
+mkdir "$S/script" "$S/licenses"
+cp script/stempc.lua script/stempc.ini "$S/script/"
+cp LICENSE "$S/licenses/stempc.txt"
+cp build/engine/LICENSE "$S/licenses/BSRoformer.cpp.txt"
+cp build/ggml/LICENSE "$S/licenses/ggml.txt"
+cp build/stemmerd build/bs_roformer-cli plugin/build/aarch64/stempc.so "$S/"
+python "$O/tools/release.py" --so "$S/stempc.so" --skin "plugin/build/skin/Pragmatic Idealist - VST - steMPC" \
+  --entry plugin/build/pluginlist-entry.xml --version "${VERSION%%-*}" --id stempc --repo "$STEMMER_REPO" --license MIT \
+  --extra "$S/stemmerd:stemmerd" --extra "$S/bs_roformer-cli:bs_roformer-cli" --extra "$S/script:script" --extra "$S/licenses:licenses" \
   --user-data models --min-os 3.11 \
-  --asset-name Superior-SteMPC \
+  --asset-name steMPC \
   --about "Splits a sample into stems on the MPC and adds them to the sample pool." \
   --requires "MPC Live III, MPC OS 3.11, with Preferences > Enhancements > Unverified Controller Scripts on. Downloads a 350 MB model on first use." \
   -o dist
-python "$O/tools/catalog_check.py" "dist/Superior-SteMPC-${VERSION%%-*}-mpc-aarch64.zip" --catalog --expect-id superior-stempc --expect-repo "$STEMMER_REPO"
+python "$O/tools/catalog_check.py" "dist/steMPC-${VERSION%%-*}-mpc-aarch64.zip" --catalog --expect-id stempc --expect-repo "$STEMMER_REPO"
 # Install, upgrade and uninstall it in a scratch folder, on Linux as on the MPC. The version is given because Open MPC's installer stops without a
 # word when --min-os is set and there is no MPC to ask.
 docker run --rm -e MPC_TEST_OSV=3.11.0.12 -v "$O":/mv:ro -v "$PWD/dist":/z:ro python:3.11-slim \
-  python3 /mv/tools/install_smoke.py "/z/Superior-SteMPC-${VERSION%%-*}-mpc-aarch64.zip"
+  python3 /mv/tools/install_smoke.py "/z/steMPC-${VERSION%%-*}-mpc-aarch64.zip"
 ls -l dist/*.zip
 '''

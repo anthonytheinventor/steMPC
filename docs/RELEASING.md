@@ -24,7 +24,7 @@ this commit, built these exact files.
 ## Open MPC's catalog and the Plugin Manager
 
 Once the first release is public, open a pull request on open-mpc/mpc-vst-plugins that adds
-[catalog/superior-stempc.json](../catalog/superior-stempc.json) as `catalog/plugins/superior-stempc.json`. Later releases appear by themselves.
+[catalog/stempc.json](../catalog/stempc.json) as `catalog/plugins/stempc.json`. Later releases appear by themselves.
 
 The automatic check lists "network", "runs programs" and "loads code at runtime". What to tell the reviewer:
 

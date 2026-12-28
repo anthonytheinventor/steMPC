@@ -18,7 +18,7 @@ type model struct {
 	ID, Name, File, URL, SHA256 string
 	Size                        int64
 	Stems                       []string // the engine's output order
-	Licence                     string
+	About, Licence              string
 }
 
 // The first is the default. The SW weights have no stated licence: private use only until that changes.
@@ -26,7 +26,7 @@ var models = []model{{
 	ID: "sw6", Name: "BS-RoFormer SW", File: "bs_roformer_sw_6stem-F16.gguf",
 	URL:    "https://huggingface.co/studio409/BSRoformer-SW-6Stem-GGUF/resolve/main/bs_roformer_sw_6stem-F16.gguf",
 	SHA256: "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a", Size: 350443040,
-	Stems: []string{"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"}, Licence: "unknown",
+	Stems: []string{"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"}, About: "6 stems: drums, bass, vocals, guitar, piano, other", Licence: "not stated by its publisher",
 }}
 
 func (m model) path(dir string) string { return filepath.Join(dir, m.File) }
@@ -106,7 +106,7 @@ func (m model) fetch(ctx context.Context, part string, have int64, progress func
 	if err != nil {
 		return have, err
 	}
-	req.Header.Set("User-Agent", "superior-stempc")
+	req.Header.Set("User-Agent", "stempc")
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}

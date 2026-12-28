@@ -1,9 +1,9 @@
 {
- "name": "Superior SteMPC",
+ "name": "steMPC",
  "vendor": "Pragmatic Idealist",
- "uid": "StMr",
+ "uid": "StMp",
  "version": 1000,
- "so": "superior-stempc.so",
+ "so": "stempc.so",
  "params": "params.json",
  "layout": "layout.conf",
  "art": "html",
@@ -23,5 +23,6 @@
   "libs": [
    "-lm"
   ]
- }
+ },
+ "effect": true
 }

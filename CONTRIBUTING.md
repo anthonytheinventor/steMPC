@@ -6,7 +6,7 @@ You need [mise](https://mise.jdx.dev) and Docker. mise installs Go, Lua, Python 
 
 ```sh
 mise run ci        # lint and all tests, no MPC needed: what GitHub runs on every push
-mise run release   # build everything and package dist/Superior-SteMPC-<version>-mpc-aarch64.zip
+mise run release   # build everything and package dist/steMPC-<version>-mpc-aarch64.zip
 mise run preview   # draw the plugin's screen to tmp/page_*.png
 ```
 

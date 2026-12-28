@@ -1,5 +1,5 @@
 {
- "name": "Superior SteMPC",
+ "name": "steMPC",
  "params": [
   {
    "key": "split",
@@ -16,22 +16,62 @@
    "automatable": false
   },
   {
+   "key": "source",
+   "name": "Source",
+   "options": [
+    "Pool",
+    "Files",
+    "Stems"
+   ],
+   "default": "Files",
+   "automatable": false
+  },
+  {
    "key": "phase",
    "name": "Phase",
    "options": [
     "model",
-    "download",
     "ready",
     "work",
     "done",
+    "saved",
     "error"
    ],
    "default": "error",
    "automatable": false
   },
   {
+   "key": "dl",
+   "name": "Model",
+   "options": [
+    "none",
+    "busy",
+    "installed"
+   ],
+   "default": "none",
+   "automatable": false
+  },
+  {
+   "key": "playing",
+   "name": "Playing",
+   "options": [
+    "off",
+    "on"
+   ],
+   "default": "off",
+   "automatable": false
+  },
+  {
    "key": "progress",
    "name": "Progress",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "dlprogress",
+   "name": "Download progress",
    "min": 0.0,
    "max": 1.0,
    "default": 0.0,
@@ -75,6 +115,41 @@
   {
    "key": "about",
    "name": "About",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "dltext",
+   "name": "Download",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mname",
+   "name": "Model name",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mabout",
+   "name": "Model stems",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "msize",
+   "name": "Model size",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mlicence",
+   "name": "Model licence",
    "type": "readout",
    "display": "string",
    "automatable": false
@@ -157,6 +232,20 @@
    "automatable": false
   },
   {
+   "key": "play",
+   "name": "Play",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
+   "key": "halt",
+   "name": "Stop",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
    "key": "start",
    "name": "Start",
    "type": "trigger",
@@ -171,8 +260,15 @@
    "automatable": false
   },
   {
+   "key": "addpool",
+   "name": "Add to pool",
+   "type": "trigger",
+   "momentary": true,
+   "automatable": false
+  },
+  {
    "key": "download",
-   "name": "Download model",
+   "name": "Download",
    "type": "trigger",
    "momentary": true,
    "automatable": false

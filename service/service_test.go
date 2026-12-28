@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -108,7 +109,7 @@ func TestBrowser(t *testing.T) {
 	b := browser{drives: func() []string { return []string{d} }}
 	b.open("")
 	b.pick(0)
-	if b.row(0) != "zz  >" || b.row(1) != "take 2.WAV" || b.row(2) != "take 10.wav" || b.row(3) != "" {
+	if b.row(0) != "zz  >" || b.row(1) != "take 2" || b.row(2) != "take 10" || b.row(3) != "" {
 		t.Fatal(b.list)
 	}
 	if p := b.pick(1); p != filepath.Join(d, "take 2.WAV") {
@@ -180,13 +181,13 @@ func TestAsk(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	if n, err := s.toPool(context.Background(), []made{{"/a b c.wav", "a b"}, {"/d.wav", "d"}}); n != 2 || err != nil {
+	if n, _, err := s.ask(context.Background(), "add", []made{{"/a b c.wav", "a b"}, {"/d.wav", "d"}}, 5*time.Second); n != 2 || err != nil {
 		t.Fatal(n, err)
 	}
 	if b, _ := os.ReadFile(job); string(b) != noJob {
 		t.Fatalf("job left behind: %s", b)
 	}
-	if _, err := s.ask(context.Background(), "stop", nil, 300*time.Millisecond); err == nil {
+	if _, _, err := s.ask(context.Background(), "stop", nil, 300*time.Millisecond); err == nil {
 		t.Fatal("no answer should be an error")
 	}
 }
@@ -211,9 +212,9 @@ func newTestService(t *testing.T) (*service, string) {
 	if err := writeWav(filepath.Join(music, "My Beat.wav"), x, x, false, 1); err != nil {
 		t.Fatal(err)
 	}
-	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), m: m, seen: time.Now()}
-	s.b.drives = func() []string { return []string{music} }
-	s.b.open(music)
+	s := &service{dir: d, run: filepath.Join(d, "run"), script: filepath.Join(d, "dev"), models: []model{m}, source: srcFiles, seen: time.Now()}
+	s.files.drives = func() []string { return []string{music} }
+	s.files.open(music)
 	s.settle()
 	return s, music
 }
@@ -299,18 +300,114 @@ func TestCancel(t *testing.T) {
 	}
 }
 
-func TestLinkHelp(t *testing.T) {
-	s, _ := newTestService(t)
+func TestLinkAndPending(t *testing.T) {
+	s, music := newTestService(t)
 	s.checkLink()
-	if s.detail != linkHelp {
+	if s.link != -1 || !strings.Contains(s.detail, "Restart MPC") {
 		t.Fatal(s.detail)
+	}
+	// stems from a split made before MPC knew the script: kept, and added later with one press
+	p := filepath.Join(music, "My Beat.wav")
+	s.stems, s.pending = []made{{p, "My Beat Drums"}, {filepath.Join(music, "gone.wav"), "Gone"}}, true
+	s.keepStems()
+	s.stems, s.pending = nil, false
+	s.loadStems()
+	s.settle()
+	if s.phase != "saved" || len(s.stems) != 1 {
+		t.Fatal(s.phase, s.stems)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go scriptStandIn(ctx, s.script)
-	s.checkLink()
-	if s.detail != "" || s.link != 1 {
-		t.Fatal(s.detail, s.link)
+	s.command("pool")
+	s.waitPhase(t, "done")
+	if s.status != "1 stems added to the pool" || s.source != srcStems || s.link != 1 {
+		t.Fatal(s.status, s.source, s.link)
+	}
+	s.loadStems()
+	if s.pending {
+		t.Fatal("still pending")
+	}
+}
+
+func TestPoolList(t *testing.T) {
+	s, music := newTestService(t)
+	h := func(v string) string { return hex.EncodeToString([]byte(v)) }
+	file := filepath.Join(music, "My Beat.wav")
+	go func() {
+		for i := 0; i < 200; i++ {
+			b, _ := os.ReadFile(filepath.Join(s.script, "pool-job"))
+			if f := strings.Split(string(b), ";"); len(f) == 3 && f[1] == "list" {
+				os.WriteFile(filepath.Join(s.script, "pool-answer"), []byte(f[0]+";2;"+h("Loop 10")+"|"+h("Loop 2")+","+h("filepath")+"="+h(file)+","+h("channels")+"="+h("2")+";end"), 0644)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	s.source = srcPool
+	s.readPool()
+	if len(s.pool) != 2 || s.pool[0].name != "Loop 2" || s.other.row(1) != "Loop 10" {
+		t.Fatal(s.pool, s.other.list)
+	}
+	s.command("row 1")
+	if s.sample != file || s.name != "Loop 2" || s.phase != "ready" {
+		t.Fatal(s.sample, s.name, s.phase, s.detail)
+	}
+	s.command("row 2") // MPC didn't say where it is
+	if s.phase != "error" || s.sample != file {
+		t.Fatal(s.phase, s.sample)
+	}
+	if l := parsePool("-"); len(l) != 0 {
+		t.Fatal(l)
+	}
+}
+
+func TestPreview(t *testing.T) {
+	s, _ := newTestService(t)
+	s.command("play me")
+	if s.preview != 0 {
+		t.Fatal("nothing is picked")
+	}
+	s.command("row 1")
+	s.command("play me")
+	for i := 0; i < 200; i++ {
+		s.mu.Lock()
+		p := s.preview
+		s.mu.Unlock()
+		if p != 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st, err := os.Stat(filepath.Join(s.run, "preview.raw"))
+	if err != nil || s.preview != 1 || s.playTo != "me" || st.Size() < 44000*4 || st.Size()%4 != 0 {
+		t.Fatal(err, s.preview, s.playTo)
+	}
+	s.command("stop")
+	if s.preview != 0 {
+		t.Fatal("still playing")
+	}
+}
+
+func TestPace(t *testing.T) {
+	p := &pace{n: 4}
+	last := 0.0
+	for ms := 0; ms <= 40000; ms += 250 { // 10 s a chunk
+		at := time.Duration(ms) * time.Millisecond
+		got, left := p.at(at, float64(ms/10000)/4)
+		if got < last || got > 1 {
+			t.Fatal("went back", ms, last, got)
+		}
+		last = got
+		if ms < 10000 && left != 0 {
+			t.Fatal("a time before anything was measured", left)
+		}
+		if want := 40*time.Second - at; ms >= 10000 && ms < 39000 && (left-want).Abs() > time.Second {
+			t.Fatal(ms, left, want)
+		}
+	}
+	if last != 1 {
+		t.Fatal(last)
 	}
 }
 

@@ -70,11 +70,14 @@ func wavHeader(path string) (w wavInfo, err error) {
 }
 
 // readStereo loads a WAV as left and right at the engine's rate. Mono is doubled; channels past two are ignored.
-func readStereo(path string) (l, r []float32, err error) {
+func readStereo(path string) (l, r []float32, err error) { return readStereoMax(path, 1e9) }
+
+func readStereoMax(path string, seconds int64) (l, r []float32, err error) {
 	w, err := wavHeader(path)
 	if err != nil {
 		return
 	}
+	w.frames = min(w.frames, seconds*int64(w.rate))
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -207,4 +210,15 @@ func writeWav(path string, l, r []float32, float bool, gain float32) (err error)
 		err = e
 	}
 	return
+}
+
+// writeRaw writes 16-bit stereo without a header, what the plugin plays.
+func writeRaw(path string, l, r []float32) error {
+	b := make([]byte, 0, len(l)*4)
+	for i := range l {
+		for _, v := range [2]float32{l[i], r[i]} {
+			b = binary.LittleEndian.AppendUint16(b, uint16(int16(max(-1, min(1, v))*32767)))
+		}
+	}
+	return writeAtomic(path, string(b))
 }

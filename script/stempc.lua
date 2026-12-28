@@ -1,18 +1,18 @@
--- Superior SteMPC: adds finished stems to the project's sample pool. It has no controls of its own.
+-- steMPC: adds finished stems to the project's sample pool. It has no controls of its own.
 -- MPC connects scripts to MIDI ports only while it starts, so this one has none (the .ini names no port): it looks at a
 -- small file next to itself, where the service (stemmerd) leaves its jobs. Paths and names come as hex, because
 -- mpc.filesystem.Read drops spaces and line breaks. The file always exists ("0;end" when idle): a missing one would
 -- make MPC log an error at every look.
-local dev = superiorStempc
+local dev = stempc
 local ROOTS = { "/nvme", "/storage", "/data/UserData", "/sdcard" }
-local FOLDER = "/MPC Documents/Devices/Superior SteMPC/"
+local FOLDER = "/MPC Documents/Devices/steMPC/"
 local IDLE_MS = 500
 local TICK_MS = 150 -- one sample per tick, so the screen never stalls for long
 
 local dir, job, doneId, waited = nil, nil, nil, 0
 
 local function log(msg)
-	print("superiorStempc: " .. tostring(msg))
+	print("stempc: " .. tostring(msg))
 end
 
 local function unhex(s)
@@ -46,7 +46,7 @@ local function answer(id, n, note)
 	end
 end
 
--- "<id>;ping;end" (is the script there?), "<id>;stop;end" or "<id>;add;<path>:<name>;...;end"
+-- "<id>;ping;end" (is the script there?), "<id>;list;end" (what is in the pool), "<id>;stop;end" or "<id>;add;<path>:<name>;...;end"
 local function readJob()
 	local ok, text = pcall(mpc.filesystem.Read, dir .. "pool-job")
 	if not ok or type(text) ~= "string" then
@@ -77,6 +77,61 @@ local function finish(n, note)
 	dev.timer.Start(IDLE_MS)
 end
 
+local function hex(s)
+	return (tostring(s):gsub(".", function(c)
+		return string.format("%02x", c:byte())
+	end))
+end
+
+-- What MPC tells about a sample isn't documented, so everything goes along; the service looks for the file's path in it.
+local FIELDS = { "path", "filePath", "filepath", "fileName", "filename", "location", "name", "length", "sampleRate" }
+local function describe(name)
+	local out = { hex(name) }
+	local ok, data = pcall(mpc.samples.GetSampleMetadata, name)
+	if not ok or data == nil then
+		return out[1]
+	end
+	local function add(k, v)
+		local t = type(v)
+		if t == "string" and v ~= "" or t == "number" then
+			out[#out + 1] = hex(k) .. "=" .. hex(v)
+		end
+	end
+	local listed = pcall(function()
+		for k, v in pairs(data) do
+			add(k, v)
+		end
+	end)
+	if not listed or #out == 1 then
+		for _, k in ipairs(FIELDS) do
+			local got, v = pcall(function()
+				return data[k]
+			end)
+			if got then
+				add(k, v)
+			end
+		end
+	end
+	return table.concat(out, ",")
+end
+
+local LIST_STEP = 20 -- samples per tick
+local function listPool()
+	if not job.names then
+		job.names, job.out = {}, {}
+		for name in pairs(poolNames()) do
+			job.names[#job.names + 1] = name
+		end
+	end
+	for _ = 1, LIST_STEP do
+		local name = job.names[#job.out + 1]
+		if not name then
+			return finish(#job.names, #job.out > 0 and table.concat(job.out, "|") or "-")
+		end
+		job.out[#job.out + 1] = describe(name)
+	end
+end
+
 local function playing() -- MPC's state values are objects with a .value
 	local ok, p = pcall(function()
 		return mpc.sequencer.Playing.value
@@ -99,7 +154,7 @@ function dev.OnLoad()
 		end
 	end
 	if not dir then
-		log("no job file: start the Superior SteMPC plugin once, then restart MPC")
+		log("no job file: start the steMPC plugin once, then restart MPC")
 		return
 	end
 	local old = readJob() -- left from before MPC started: not for this project
@@ -122,7 +177,7 @@ function dev.HandleTimer()
 		job, waited = j, 0
 		if j.kind == "stop" then
 			return stopPlayback()
-		elseif j.kind ~= "add" then
+		elseif j.kind ~= "add" and j.kind ~= "list" then
 			return finish(1, "ping")
 		end
 		dev.timer.Start(TICK_MS)
@@ -134,6 +189,9 @@ function dev.HandleTimer()
 			finish(job.added, "popup")
 		end
 		return
+	end
+	if job.kind == "list" then
+		return listPool()
 	end
 	local f = job.files[job.at]
 	if f then

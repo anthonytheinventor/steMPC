@@ -131,6 +131,8 @@ func (b *browser) row(i int) string {
 		return driveName(e.name) + "  >"
 	case e.dir:
 		return e.name + "  >"
+	case b.path != "-":
+		return strings.TrimSuffix(e.name, filepath.Ext(e.name))
 	}
 	return e.name
 }
@@ -175,4 +177,12 @@ func natLess(a, b string) bool {
 		a, b = a[1:], b[1:]
 	}
 	return len(a) < len(b)
+}
+
+func (b *browser) reload() {
+	t := b.top
+	b.open(b.path)
+	if t < len(b.list) {
+		b.top = t
+	}
 }

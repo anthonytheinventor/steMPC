@@ -1,34 +1,41 @@
-<h1 align="center">Superior SteMPC</h1>
+<h1 align="center">steMPC</h1>
 
-<p align="center"><b>High-quality stem separation on the MPC itself. No computer needed.</b></p>
+<p align="center"><b>Studio-grade stems. Made on your MPC. No computer, no cloud, no subscription.</b></p>
 
-<p align="center"><b>Gen2 only</b>, made for the MPC Live III with MPC OS 3.11 · <a href="CHANGELOG.md">changelog</a></p>
+<p align="center">For the MPC Live III and other Gen2 MPCs on MPC OS 3.11 · <a href="CHANGELOG.md">changelog</a></p>
 
 > [!NOTE]
 > Not released yet. See [docs/RELEASING.md](docs/RELEASING.md) for what is left.
 
-## What it does
+**Pull the drums out of a dusty loop. Lift the bassline. Flip the vocal.** steMPC runs a modern AI separation model right on your
+MPC and drops the finished stems into your project's sample pool, ready to chop.
 
-- Pick a WAV from any drive, choose a split, press **SPLIT**. The stems go into your project's sample pool.
-- Six splits: **6 stems** (drums, bass, vocals, guitar, piano, other), **4 stems**, **vocal + music**, or **just the drums,
-  bass or vocals**.
-- The stems are also saved as 24-bit WAVs in a "Stems" folder beside the sample. Your sample is never changed.
-- Silent stems are left out.
-- See the progress and the time left, and cancel at any point.
+## Why not just use the built-in Stems?
 
-A 15-second sample takes about 55 seconds on a Live III, a one-minute sample about 4 minutes. Every split takes the same time, however many stems you ask for.
+Because of how it sounds. To our ears steMPC gives **much better quality than Akai's native separation**: cleaner drums, fuller
+bass, vocals with less of the band left behind. And you wait about as long for it.
 
-## Good to know
+| | Native Stems | steMPC |
+|---|---|---|
+| Stems | 4 | **up to 6**: drums, bass, vocals, guitar, piano, other |
+| The same 15 s sample on an MPC Live III | about 52 s | about 55 s |
+| Hear the stems before you use them | | **yes, in the plugin** |
 
-- **Not for use while you play.** A split uses the MPC's four fast cores. Playback is stopped when a split starts.
-- **350 MB download on first use.** The separation model isn't in the package. The plugin downloads it from Hugging Face when
-  you press **DOWNLOAD THE MODEL**, and checks it before using it. The MPC needs an internet connection for that, once.
-- Samples can be up to 6 minutes long and must be WAV files. Any sample rate works; the stems are 44.1 kHz.
-- Nothing you split leaves the MPC.
+*Times are from one sample on one Live III. The quality verdict is from listening, not a lab test. Try it on your own records.*
+
+## What you get
+
+- **Six ways to split.** 6 stems, 4 stems, vocal + music, or just the drums, the bass or the vocals.
+- **Start from anything.** Pick a sample from the project's pool or browse any drive.
+- **Listen first, listen after.** Preview a sample before you split it and every stem when it's done.
+- **Straight into the pool.** Stems arrive named "<sample> Drums", "<sample> Bass" and so on.
+- **Always know where you are.** Percent done and time left, measured on your MPC as it works. Cancel whenever you like.
+- **Yours to keep.** 24-bit WAVs are saved in a Stems folder too. Your original is never changed.
+- **Private.** Your samples never leave the MPC.
 
 ## Install
 
-You need a Gen2 MPC on **MPC OS 3.11**.
+You need a Gen2 MPC on **MPC OS 3.11**. So far it has only been tested on the Live III.
 
 > [!CAUTION]
 > This is unofficial software for your MPC. Back up first, and install it at your own risk.
@@ -36,34 +43,44 @@ You need a Gen2 MPC on **MPC OS 3.11**.
 1. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, **External Plugin Support** and
    **Unverified Controller Scripts**. MPC saves its settings when it shuts down cleanly, so turn the MPC off with its power
    button and on again.
-2. Unzip `Superior-SteMPC-<version>-mpc-aarch64.zip`. Copy the folder `portable/Pragmatic Idealist - VST - Superior SteMPC` into `VST2 Plugins`
+2. Unzip `steMPC-<version>-mpc-aarch64.zip`. Copy the folder `portable/Pragmatic Idealist - VST - steMPC` into `VST2 Plugins`
    at the root of the MPC's internal drive, and restart the MPC. (With root SSH access, `sh install.sh` does the same.)
-3. Add **Superior SteMPC** to a plugin track.
-4. **Restart the MPC once more.** The plugin adds a small controller script the first time it opens, and MPC only loads scripts
-   when it starts. Until then the screen says so, and stems are saved but not added to the pool.
+3. Add **steMPC** as an insert effect on any track. A drum or keygroup track is a natural home. The track's own sound passes
+   through unchanged.
+4. Open the **MODELS** tab and press **DOWNLOAD**. It's 350 MB, once.
+5. **Restart the MPC one more time.** This connects steMPC to the sample pool. If you split something before that, nothing is
+   lost: press **ADD TO POOL** after the restart.
 
 ## Use
 
-1. **Pick a sample.** Tap a folder to open it, **UP** to go back.
-2. **Choose the split.**
-3. Press **SPLIT**. The stems appear in the sample pool as "<sample> Drums", "<sample> Bass" and so on.
+Pick a sample under **POOL** or **FILES**, choose a split, press **SPLIT**. When it's done, **STEMS** lists the results: tap one
+and press **PLAY**.
+
+## Good to know
+
+- **Not for use while you play.** A split uses the MPC's four fast cores, and stops playback when it starts.
+- Longer samples take longer: one minute of audio took about 4 minutes on a Live III. Every split takes the same time, however
+  many stems you ask for.
+- WAV files up to 6 minutes, at any sample rate. Stems are 44.1 kHz. Silent stems are left out.
+- PLAY plays the first minute of a sample, through the track steMPC is on.
 
 ## If something goes wrong
 
 | The screen says | Do this |
 |---|---|
-| For the pool: allow Unverified Controller Scripts, restart MPC | Step 1 of Install, then restart the MPC |
-| N stems saved, not in the pool | The split worked. Load the files from the sample's Stems folder |
+| Restart MPC once | Check **Unverified Controller Scripts** (step 1 of Install), then restart the MPC |
+| N stems saved, not in the pool yet | The split worked. Press ADD TO POOL, after a restart if it asks for one |
+| Can't read a pool sample | Pick the same file under FILES |
 | Stop playback first | Stop the sequence and press SPLIT again |
 | Not enough free memory | Close other plugins or use a shorter sample |
-| Download failed | Check the network and press the button again; it carries on where it stopped |
+| Download failed | Check the network and press DOWNLOAD again; it carries on where it stopped |
 
-The service's log: `journalctl -u superior-stempc`.
+The service's log: `journalctl -u stempc`.
 
 ## Uninstall
 
 Remove it while the MPC is on and the plugin was used in the last few minutes, and the controller script goes with it within a
-minute. Otherwise delete `MPC Documents/Devices/Superior SteMPC` too; left behind, it does nothing. The downloaded model is in the
+minute. Otherwise delete `MPC Documents/Devices/steMPC` too; left behind, it does nothing. The downloaded model is in the
 plugin folder, under `models`.
 
 ## Roadmap
@@ -85,7 +102,7 @@ Building, testing and how it works inside: [CONTRIBUTING.md](CONTRIBUTING.md) an
 
 ## Credits and licences
 
-Superior SteMPC's own code is [MIT](LICENSE). It builds on:
+steMPC's own code is [MIT](LICENSE). It builds on:
 
 - [BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp) (MIT), the separation engine
 - [ggml](https://github.com/ggml-org/ggml) (MIT), its maths library

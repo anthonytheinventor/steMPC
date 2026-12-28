@@ -21,7 +21,6 @@ const (
 	chunk      = 176400 // 4 s: what the MPC was tuned on
 	xfade      = 14336
 	maxSeconds = 360
-	chunkTime  = 13.6 // seconds per chunk, measured on a Live III
 	silence    = 0.001
 )
 
@@ -97,10 +96,6 @@ func chunks(frames int64) int {
 	return int(math.Ceil(float64(frames-xfade) / float64(chunk-xfade)))
 }
 
-func estimate(seconds float64) time.Duration {
-	return time.Duration((float64(chunks(int64(seconds*engineRate)))*chunkTime + 2) * float64(time.Second))
-}
-
 func memAvailableMB() int {
 	b, _ := os.ReadFile("/proc/meminfo")
 	for _, l := range strings.Split(string(b), "\n") {
@@ -112,10 +107,10 @@ func memAvailableMB() int {
 	return 1 << 20 // not Linux: no check
 }
 
-type made struct{ path, name string }
+type made struct{ Path, Name string }
 
 // separate runs the whole job and returns the files it made and the stems left out for being silent.
-func separate(ctx context.Context, dir string, m model, sp split, src string, progress func(float64, string)) (files []made, silent []string, err error) {
+func separate(ctx context.Context, dir string, m model, sp split, src, base string, progress func(float64, time.Duration, string)) (files []made, silent []string, err error) {
 	w, err := wavHeader(src)
 	if err != nil {
 		return nil, nil, err
@@ -131,7 +126,7 @@ func separate(ctx context.Context, dir string, m model, sp split, src string, pr
 		return nil, nil, err
 	}
 	defer os.RemoveAll(work)
-	progress(0, "Reading the sample")
+	progress(0, 0, "Reading")
 	l, r, err := readStereo(src)
 	if err != nil {
 		return nil, nil, err
@@ -142,10 +137,10 @@ func separate(ctx context.Context, dir string, m model, sp split, src string, pr
 	}
 	frames := len(l)
 	l, r = nil, nil
-	if err = runEngine(ctx, dir, m, in, filepath.Join(work, "out.wav"), chunks(int64(frames)), func(p float64) { progress(0.02+0.94*p, "Separating") }); err != nil {
+	if err = runEngine(ctx, dir, m, in, filepath.Join(work, "out.wav"), chunks(int64(frames)), func(p float64, left time.Duration) { progress(0.01+0.96*p, left, "Separating") }); err != nil {
 		return nil, nil, err
 	}
-	progress(0.97, "Saving the stems")
+	progress(0.97, 0, "Saving")
 	raw := make([]stem, len(m.Stems))
 	for i := range raw {
 		p := filepath.Join(work, fmt.Sprintf("out_stem_%d.wav", i))
@@ -167,7 +162,15 @@ func separate(ctx context.Context, dir string, m model, sp split, src string, pr
 	if top > 1 {
 		gain = 1 / top
 	}
-	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+	base = strings.Trim(strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`/\\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, base), " .")
+	if base == "" {
+		base = "Sample"
+	}
 	folder, err := newFolder(filepath.Join(filepath.Dir(src), base+" Stems"))
 	if err != nil {
 		return nil, nil, err
@@ -181,9 +184,9 @@ func separate(ctx context.Context, dir string, m model, sp split, src string, pr
 			silent = append(silent, sp.parts[i].name)
 			continue
 		}
-		f := made{name: base + " " + sp.parts[i].name}
-		f.path = filepath.Join(folder, f.name+".wav")
-		if err = writeWav(f.path, o.l, o.r, false, gain); err != nil {
+		f := made{Name: base + " " + sp.parts[i].name}
+		f.Path = filepath.Join(folder, f.Name+".wav")
+		if err = writeWav(f.Path, o.l, o.r, false, gain); err != nil {
 			break
 		}
 		files = append(files, f)
@@ -214,7 +217,7 @@ func newFolder(p string) (string, error) {
 	return "", errors.New("too many stem folders for this sample")
 }
 
-func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64)) error {
+func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64, time.Duration)) error {
 	args := []string{filepath.Join(dir, "bs_roformer-cli"), m.path(filepath.Join(dir, "models")), in, out, "--chunk-size", strconv.Itoa(chunk), "--overlap", "1"}
 	if ts, err := exec.LookPath("taskset"); err == nil && runtime.NumCPU() >= 8 {
 		args = append([]string{ts, "f0"}, args...) // the four fast cores
@@ -231,6 +234,7 @@ func runEngine(ctx context.Context, dir string, m model, in, out string, n int, 
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	start := time.Now()
+	pace := &pace{n: n}
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -248,12 +252,34 @@ func runEngine(ctx context.Context, dir string, m model, in, out string, n int, 
 			<-done
 			return ctx.Err()
 		case <-tick.C:
-			// the engine reports whole chunks; fill in between them from the usual time
-			p := log.percent()
-			guess := time.Since(start).Seconds() / (float64(n)*chunkTime + 1)
-			progress(min(max(p, min(guess, p+0.95/float64(n))), 0.99))
+			progress(pace.at(time.Since(start), log.percent()))
 		}
 	}
+}
+
+// pace turns the engine's reports, which come once per chunk, into a steady percentage and the time left. It measures
+// this MPC on this run: until the first chunk is done there is no time to show.
+type pace struct {
+	n, done int
+	at0     time.Duration // when the last chunk finished
+	each    time.Duration
+}
+
+func (p *pace) at(t time.Duration, engine float64) (float64, time.Duration) {
+	if d := int(math.Round(engine * float64(p.n))); d > p.done {
+		p.done, p.at0, p.each = d, t, t/time.Duration(d)
+	}
+	in := (t - p.at0).Seconds()
+	part := in / (in + 10) // no measure yet: creep, never arriving
+	var left time.Duration
+	if p.each > 0 {
+		part = min(in/p.each.Seconds(), 0.98)
+		left = max(time.Second, time.Duration(p.n-p.done)*p.each-(t-p.at0))
+	}
+	if p.done >= p.n {
+		return 1, 0
+	}
+	return (float64(p.done) + 0.98*part) / float64(p.n), left
 }
 
 // tail keeps the end of the engine's output.
