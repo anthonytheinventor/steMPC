@@ -2,7 +2,8 @@
 
 The 32-bit MPCs have an engine of their own, `engine-gen1/`. `./build-gen1.sh` builds it, `mise run release:gen1` packages it.
 
-- **Speed.** 38.5 s for a 4-second chunk on an MPC One+, 154 s for a 15-second sample with 6 stems: about 10.3 s of work for each second of audio.
+- **Speed.** 193 s in the plugin for a 15-second sample with 6 stems on an MPC One+, from SPLIT to the stems in the pool: 12.8 s for each second of audio. The engine
+  started by hand takes 154 s, or 38.5 s for a 4-second chunk. Saving and adding the stems is about 5 s of the difference; the rest hasn't been looked into.
   The [plain build](#against-the-plain-build) took 245 s for a chunk.
 - **Memory.** 90 MB at most, however long the sample is. The engine reads and writes the audio as it goes.
 - **Models.** Only BS-RoFormer SW. The service has the engine turn the download into 8-bit weights (350 MB becomes 180 MB); `service/gen1.go` has the list.
@@ -16,8 +17,8 @@ The 32-bit MPCs have an engine of their own, `engine-gen1/`. `./build-gen1.sh` b
 
 ## Against the plain build
 
-The engine that Gen2 uses, built for 32-bit as described at the end of this page (commit 60c2d72, 16-bit model, four pinned threads), on the same MPC One+ and the same
-4 seconds of a song, all 6 stems:
+The engine that Gen2 uses, built for 32-bit as described at the end of this page (commit 60c2d72, 16-bit model, four pinned threads), started by hand like
+this one, on the same MPC One+ and the same 4 seconds of a song, all 6 stems:
 
 | | Plain build | `engine-gen1/` | |
 |---|---|---|---|

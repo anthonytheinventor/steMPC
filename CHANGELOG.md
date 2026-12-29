@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 ### Added
 
 - Gen1 (32-bit) MPCs, in a zip of their own (`-mpc-armv7.zip`): the 6-stem model, on a new engine written for their processor. A
-  15-second sample takes about 2 min 35 s on an MPC One+.
+  15-second sample takes about 3 min 15 s on an MPC One+.
 
 ### Changed
 
