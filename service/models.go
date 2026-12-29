@@ -25,6 +25,7 @@ type model struct {
 	Size                          int64
 	Eight                         int64    `json:"-"` // its size on a Gen1 MPC, where it is kept with 8-bit weights; 0 on others
 	engine                        string   // what makes that one
+	chunk                         int      // how much of a sample it hears at a time, if not the usual 4 s
 	Stems                         []string // the engine's output order
 	Rest, About, Licence          string
 	Group                         string // instruments, vocals or cleanup

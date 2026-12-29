@@ -280,9 +280,9 @@ func TestReports(t *testing.T) {
 }
 
 func TestChunks(t *testing.T) {
-	for s, want := range map[float64]int{1: 1, 4: 1, 15: 4, 60: 17} {
-		if n := chunks(int64(s * 44100)); n != want {
-			t.Error(s, n, want)
+	for s, want := range map[float64][2]int{1: {1, 1}, 4: {1, 1}, 5: {2, 1}, 15: {4, 2}, 60: {17, 8}} {
+		if a, b := chunks(int64(s*44100), chunk), chunks(int64(s*44100), 2*chunk); a != want[0] || b != want[1] {
+			t.Error(s, a, b, want)
 		}
 	}
 }
@@ -688,7 +688,7 @@ func TestAudition(t *testing.T) {
 }
 
 func TestPace(t *testing.T) {
-	p := &pace{n: 4}
+	p := &pace{n: 4, first: usualChunk}
 	last := 0.0
 	for ms := 0; ms <= 40000; ms += 250 { // 10 s a chunk
 		at := time.Duration(ms) * time.Millisecond

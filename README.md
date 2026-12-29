@@ -13,7 +13,7 @@
   - (Roadmap) [Take drum loops apart](docs/roadmap.md#drum-splitting) into kick, snare, cymbals and more
 - More models for vocals, reverb and noise, right in the plugin
 - Gen2, tested on the MPC Live III with MPC OS 3.11
-- [Gen1](docs/gen1.md) with the 6-stem model, tested on the MPC One+ with MPC OS 3.11. It's slower: a 15-second sample takes a little over 3 minutes
+- [Gen1](docs/gen1.md) with the 6-stem model, tested on the MPC One+ with MPC OS 3.11. It's slower: a 15-second sample takes a little over 3 minutes. It also has Mel-Band Kim for vocals and Karaoke by Gabox for lead and backing vocals
 
 <table>
 <tr>

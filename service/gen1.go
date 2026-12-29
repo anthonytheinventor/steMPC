@@ -16,8 +16,13 @@ import (
 
 var gen1 = runtime.GOARCH == "arm"
 
-// eightBit has the models that engine runs, and how large each is once its weights are 8-bit.
-var eightBit = map[string]int64{"sw6": 179451520}
+// eightBit has the models that engine runs: how large each is once its weights are 8-bit, the memory a split takes, and how
+// much of the sample it hears at a time, if not the usual 4 s. Karaoke was made for 11 s; with 8 it comes closer to that than with 4.
+var eightBit = map[string]struct {
+	size  int64
+	mb    int
+	chunk int
+}{"sw6": {179451520, 90, 0}, "kim": {233150912, 140, 0}, "kar-gabox": {233150912, 250, 2 * chunk}}
 
 // lineup is the models this MPC can run. The 8-bit ones are models of their own, with their own file, name and record of stems: a card
 // or a folder of stems that moves to a Gen2 MPC must not pass them off as the full ones.
@@ -26,9 +31,10 @@ func lineup(all []model, dir string) (l []model) {
 		return all
 	}
 	for _, m := range all {
-		if m.Eight = eightBit[m.ID]; m.Eight > 0 {
+		if m.Eight = eightBit[m.ID].size; m.Eight > 0 {
 			m.ID, m.Name, m.Local = m.ID+"-8bit", m.Name+" 8-bit", ""
 			m.engine = filepath.Join(dir, "bs_roformer-cli")
+			m.chunk = eightBit[strings.TrimSuffix(m.ID, "-8bit")].chunk
 			l = append(l, m)
 		}
 	}
@@ -68,8 +74,8 @@ func forModels(drives []string) (l []string) {
 
 // needMB is the free memory a split needs.
 func needMB(m model, seconds float64) int {
-	if gen1 { // the engine takes 90 MB and stops when less than 200 MB are free
-		return 350 + int(seconds/60*90)
+	if gen1 { // the engine stops when less than 200 MB are free
+		return 260 + eightBit[strings.TrimSuffix(m.ID, "-8bit")].mb + int(seconds/60*90)
 	}
 	return 550 + int(m.Size/1e6) + int(seconds/60*450)
 }

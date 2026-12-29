@@ -5,11 +5,15 @@ The 32-bit MPCs have an engine of their own, `engine-gen1/`. `./build-gen1.sh` b
 - **Speed.** 193 s in the plugin for a 15-second sample with 6 stems on an MPC One+, from SPLIT to the stems in the pool: 12.8 s for each second of audio. The engine
   started by hand takes 154 s, or 38.5 s for a 4-second chunk. Saving and adding the stems is about 5 s of the difference; the rest hasn't been looked into.
   The [plain build](#against-the-plain-build) took 245 s for a chunk.
-- **Memory.** 90 MB at most, however long the sample is. The engine reads and writes the audio as it goes.
-- **Models.** Only BS-RoFormer SW. The service has the engine turn the download into 8-bit weights (350 MB becomes 180 MB); `service/gen1.go` has the list.
-  It is a model of its own, "BS-RoFormer SW 8-bit", with its own file and stem names. Gen2 MPCs keep the full models, also when they share a card.
+  Mel-Band Kim takes 33.6 s for a 4-second chunk, against 211 s with the plain build. Karaoke by Gabox has the same shape but hears 8 seconds at a time,
+  closer to the 11 it was made for: 72 s for a chunk, and 145 s for a 15-second sample against 134 s in 4-second chunks (engine started by hand).
+- **Memory.** 90 MB at most with BS-RoFormer SW, 140 MB with Mel-Band Kim and 225 MB with Karaoke by Gabox, however long the sample is. The engine reads and writes the audio as it goes.
+- **Models.** BS-RoFormer SW, Mel-Band Kim and Karaoke by Gabox. The service has the engine turn the download into 8-bit weights (350 MB becomes 180 MB, 457 MB becomes 233 MB);
+  `service/gen1.go` has the list. They are models of their own, such as "Mel-Band Kim 8-bit", with their own files and stem names. Gen2 MPCs keep the full models, also when they share a card.
 - **Sound.** On one 15-second clip, against the same arithmetic in full precision, the difference is 27 dB or more below the mix in bass and other, 34 or more in guitar,
-  40 or more in drums and vocals.
+  40 or more in drums and vocals. With Mel-Band Kim it is 41 dB below the mix, with Karaoke by Gabox 40.
+- **Another model.** `model.h` is the network, and `stems.cpp` includes it once for each shape of model with its numbers: how wide a token is, how many layers, bands
+  and stems. A model with one of these shapes needs no new code, only an entry in `service/gen1.go` and a check of how its stems sound in 8 bits.
 - **How.** The weights and attention are 8-bit integers multiplied by hand-ordered NEON assembly for the Cortex-A17, everything else is 32-bit float. Each of the
   four threads is pinned to a core of its own: the One+ keeps cores 2 and 3 free, so threads that don't ask never run there.
 - **Safety.** It stops when the processor reaches 90 °C (it was 55 °C after a split) or less than 200 MB of memory is free.

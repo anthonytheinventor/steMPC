@@ -381,6 +381,7 @@ struct Gguf {
         return v;
     }
     bool bytes(const std::string &n) { auto i = t.find(n); return i != t.end() && i->second.type == 24; }
+    std::vector<int> ints(const std::string &n, size_t want) { auto i = t.find(n); if (i == t.end() || i->second.type != 26 || i->second.d.size() != 1 || (want && i->second.d[0] != want)) die("the model has no usable " + n); std::vector<int> v(i->second.d[0]); read(i->second.off, v.data(), v.size() * 4, n); return v; }
     std::vector<int8_t> raw(const std::string &n, size_t want) { auto &i = t.at(n); size_t c = i.type == 0 ? 4 : i.type == 1 ? 2 : 1; if (i.type == 26) c = 4; for (auto d : i.d) c *= d; if (want && c != want) die("wrong size: " + n); std::vector<int8_t> v(c); read(i.off, v.data(), c, n); return v; }
 };
 // writes the model again with its large matrices in 8 bits: rows of bytes and, as <name>.scale, what each row is multiplied by
@@ -397,8 +398,7 @@ static void make8(Gguf &m, const char *path) {
 }
 
 // ---------------------------------------------------------------- the model
-constexpr int DIM = 256, HID = 1024, HEADS = 8, DH = 64, IN = HEADS * DH, BANDS = 62, STEMS = 6, FFT = 2048, HOP = 512, BINS = FFT / 2 + 1, FEAT = BINS * 4;
-static const char *const stem_name[STEMS] = {"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"};
+constexpr int HEADS = 8, DH = 64, IN = HEADS * DH, FFT = 2048, BINS = FFT / 2 + 1, FEAT = BINS * 4;
 static bool USE8 = false; static int NT = 4; static std::string PART = "qoifab"; // which weights are 8-bit with -8
 static bool STAT = false; // time the parts
 static bool e8(char c) { return USE8 && PART.find(c) != std::string::npos; }
@@ -412,15 +412,6 @@ struct Weight { // a weight matrix, in the form in use
         if (eight) US->gemm(q, N, X, xs, D, ds, t); else gemm(f, N, X, xs, D, ds, t); }
 };
 static bool CAL = false; static std::map<std::string, std::vector<float>> ACT; // the largest value seen at each input of each matrix
-struct Layer { Weight qkv, gate, out, in, ff; std::vector<float> g1, gateb, g2, inb, ffb;
-    bool all8() const { return qkv.eight && out.eight && in.eight && ff.eight; }
-    void load(Gguf &m, const std::string &p) {
-        auto act = [&](const char *n) -> const float * { auto i = ACT.find(p + n); return CAL || i == ACT.end() ? nullptr : i->second.data(); };
-        g1 = m.get(p + "_attn_norm.weight", DIM); g2 = m.get(p + "_ff_norm.weight", DIM); gateb = m.get(p + "_attn_gate.bias", HEADS); inb = m.get(p + "_ff_in.bias", HID); ffb = m.get(p + "_ff_out.bias", DIM);
-        qkv.load(m, p + "_attn_qkv.weight", 3 * IN, DIM, e8('q'), act("q")); gate.set(m.get(p + "_attn_gate.weight", HEADS * DIM), HEADS, DIM, false); out.load(m, p + "_attn_out.weight", DIM, IN, e8('o'), act("o"));
-        in.load(m, p + "_ff_in.weight", HID, DIM, e8('i'), act("i")); ff.load(m, p + "_ff_out.weight", DIM, HID, e8('f'), act("f"));
-        if (CAL) { auto on = [&](Weight &w, const char *n, int k) { auto &v = ACT[p + n]; v.resize(k); w.rec = &v; }; on(qkv, "q", DIM); on(out, "o", IN); on(in, "i", DIM); on(ff, "f", HID); } }
-};
 enum { P_NORM, P_QKV, P_ATT, P_OUT, P_IN, P_GELU, P_FF, P_N }; static const char *const part_name[] = {"norm, gates, turning", "weights: qkv", "attention", "weights: out", "weights: ff in", "gelu", "weights: ff out"}; static double spent[P_N];
 static double cpu() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 struct Part { double t = STAT ? cpu() : 0, *d; explicit Part(double *p) : d(p) {} void to(int p) { if (!STAT) return; const double n = cpu(); d[p] += n - t; t = n; } };
@@ -431,66 +422,6 @@ static void turn(float *r, const float *co, const float *si) { // the rotary pos
         st(r + k, __builtin_shufflevector(u, v, 0, 4, 1, 5)); st(r + k + 4, __builtin_shufflevector(u, v, 2, 6, 3, 7)); }
 }
 
-// one sequence of S tokens with float attention, x changed in place; its matrices may be in either form
-static void layer(const Layer &L, const Rope &R, Work &w, int S) {
-    float *x = w.x.p, *n = w.n.get((size_t)BIG * DIM), *qkv = w.qkv.get((size_t)S * 3 * IN), *gt = w.gate.get(S * HEADS), *o = w.o.get((size_t)S * IN), *y = w.y.get((size_t)BIG * DIM); Part P(w.part);
-    for (int a = 0; a < S; a += ROWS) { const int c = std::min(ROWS, S - a); float *qb = qkv + (size_t)a * 3 * IN, *gb = gt + (size_t)a * HEADS;
-        for (int i = 0; i < c; i++) norm(x + (size_t)(a + i) * DIM, L.g1.data(), n + i * DIM, DIM);
-        P.to(P_NORM); L.qkv.mul(c, n, DIM, qb, 3 * IN, w.tmp); P.to(P_QKV); L.gate.mul(c, n, DIM, gb, HEADS, w.tmp);
-        for (int i = 0; i < c; i++) { for (int h = 0; h < 2 * HEADS; h++) turn(qb + (size_t)i * 3 * IN + h * DH, &R.c[(a + i) * DH / 2], &R.s[(a + i) * DH / 2]);
-            for (int h = 0; h < HEADS; h += 4) st(gb + i * HEADS + h, vsigmoid(ld(gb + i * HEADS + h) + ld(&L.gateb[h]))); } }
-    P.to(P_NORM); constexpr int QB = 32; float *sc = w.s.get((size_t)QB * S);
-    for (int h = 0; h < HEADS; h++) { const float *q = qkv + h * DH; w.K.rows(q + IN, 3 * IN, S, DH, 12, 384); w.V.cols8(q + 2 * IN, 3 * IN, DH, S, 384);
-        for (int t = 0; t < S; t += QB) { const int c = std::min(QB, S - t);
-            gemm(w.K, c, q + (size_t)t * 3 * IN, 3 * IN, sc, S, w.tmp); for (int i = 0; i < c; i++) softmax(sc + (size_t)i * S, S, 1.f / 8);
-            gemm(w.V, c, sc, S, o + (size_t)t * IN + h * DH, IN, w.tmp); } }
-    P.to(P_ATT);
-    for (int a = 0; a < S; a += FEW) { const int c = std::min(FEW, S - a); float *ob = o + (size_t)a * IN, *xb = x + (size_t)a * DIM;
-        for (int i = 0; i < c; i++) for (int h = 0; h < HEADS; h++) { float *r = ob + (size_t)i * IN + h * DH; const float v = gt[(a + i) * HEADS + h]; for (int k = 0; k < DH; k += 4) st(r + k, ld(r + k) * v); }
-        P.to(P_NORM); L.out.mul(c, ob, IN, y, DIM, w.tmp); P.to(P_OUT); for (int i = 0; i < c * DIM; i += 4) st(xb + i, ld(xb + i) + ld(y + i)); }
-    float *hd = w.h.get((size_t)BIG * HID); f4 top[4] = {};
-    for (int a = 0; a < S; a += FEW) { const int c = std::min(FEW, S - a);
-        for (int i = 0; i < c; i++) norm(x + (size_t)(a + i) * DIM, L.g2.data(), n + i * DIM, DIM);
-        P.to(P_NORM); L.in.mul(c, n, DIM, hd, HID, w.tmp); P.to(P_IN); for (int i = 0; i < c; i++) { float *r = hd + (size_t)i * HID; gelu(r, L.inb.data(), r, HID, top); }
-        P.to(P_GELU); L.ff.mul(c, hd, HID, y, DIM, w.tmp); P.to(P_FF); for (int i = 0; i < c; i++) { float *r = x + (size_t)(a + i) * DIM; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + i * DIM + k) + ld(&L.ffb[k])); } }
-    P.to(P_NORM);
-}
-
-// The same in whole numbers. A sequence goes through three steps, each cut into pieces that don't depend on each other: norm and gates (a few rows
-// a piece), attention (a head a piece) and the rest (a few rows a piece). A piece works on little enough memory to stay in the cache; the results
-// don't depend on who does which.
-struct Job {
-    const Layer *L = nullptr; const Rope *R = nullptr; float *x = nullptr; size_t step = 0; int S = 0; Buf qx, sx, gate, o;
-    std::atomic<uint64_t> word{0}; std::atomic<int> done{0}; // word: which step this is, counted up; its kind (2 bits), its pieces (12) and the next one to do (12)
-    int pieces(int kind) const { return kind == 1 ? HEADS : kind ? (S + FEW - 1) / FEW : (S + ROWS - 1) / ROWS; }
-    void start(const Layer &l, const Rope &r, float *at, size_t apart, int s) { L = &l; R = &r; x = at; step = apart; S = s; int8_t *q = (int8_t *)qx.get((size_t)(S + 2) * DIM / 4); float *c = sx.get(S + 1); gate.get(S * HEADS); o.get((size_t)S * IN); memset(q + (size_t)S * DIM, 0, DIM); c[S] = 0; }
-    void open(int kind) { done.store(0); word.store(((word.load() >> 32) + 1) << 32 | (uint64_t)kind << 24 | (uint64_t)pieces(kind) << 12, std::memory_order_release); }
-    bool take(int &kind, int &i) { uint64_t v = word.load(std::memory_order_acquire); do { i = v & 4095; kind = v >> 24 & 3; if (i >= (int)(v >> 12 & 4095)) return false; } while (!word.compare_exchange_weak(v, v + 1, std::memory_order_acquire)); return true; }
-    void piece(int kind, int i, Work &w) { if (kind == 0) first(i, w); else if (kind == 1) head(i, w); else rest(i, w); done.fetch_add(1, std::memory_order_release); }
-    void first(int i, Work &w) { Part P(w.part); const int a = i * ROWS, to = std::min(S, a + ROWS); float *n = w.n.get((size_t)4 * DIM); const float *pre = L->qkv.q.pre.empty() ? nullptr : L->qkv.q.pre.data();
-        for (int t = a; t < to; t += 4) { const int c = std::min(4, to - t); float *g = gate.p + (size_t)t * HEADS;
-            for (int j = 0; j < c; j++) { float *y = n + j * DIM; int8_t *q = (int8_t *)qx.p + (size_t)(t + j) * DIM; const float m = norm(x + (t + j) * step, L->g1.data(), y, DIM); sx.p[t + j] = pre ? quant(y, pre, DIM, q) : to8(y, DIM, q, m); }
-            L->gate.mul(c, n, DIM, g, HEADS, w.tmp); for (int j = 0; j < c * HEADS; j += 4) st(g + j, vsigmoid(ld(g + j) + ld(&L->gateb[j % HEADS]))); }
-        P.to(P_NORM); }
-    void head(int h, Work &w) { Part P(w.part); Att8 &A = w.a8; A.open(S); const Mat8 &M = L->qkv.q; alignas(64) float T[ROWS][DH];
-        for (int e = 0; e < 3; e++) for (int a = 0; a < S; a += ROWS) { const int c = std::min(ROWS, S - a), from = (e * HEADS + h) * DH; float *to = e < 2 ? T[0] : A.v.p + (size_t)a * DH;
-            US->mul(M, from, from + DH, c, (const int8_t *)qx.p + (size_t)a * DIM, sx.p + a, to, DH); P.to(P_QKV);
-            if (e == 2) A.largest(a, c); else for (int i = 0; i < c; i++) { const int t = a + i; float *r = T[i]; turn(r, &R->c[t * DH / 2], &R->s[t * DH / 2]);
-                f4 m[4]; for (auto &v : m) v = all(1e-9f); for (int k = 0; k < DH; k += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(r + k + l * 4)));
-                if (e) A.kv[t] = to8(r, DH, A.K(t), top4(m), 64); else A.qs[t] = to8(r, DH, A.Q(t), top4(m)); } // keys: +-64, so that four products fit 16 bits
-            P.to(P_NORM); }
-        US->att(A, o.p + h * DH, IN, gate.p + h, HEADS); P.to(P_ATT); }
-    void rest(int i, Work &w) { Part P(w.part); const int a = i * FEW, c = std::min(FEW, S - a); int8_t *q = (int8_t *)w.tmp.get((size_t)(FEW + 1) * HID / 4 + 16); float sc[FEW + 1], *y = w.y.get((size_t)FEW * DIM), *hd = w.h.get((size_t)FEW * HID), *T = w.tile.get(FEW * 64);
-        auto pre = [](const Weight &m) { return m.q.pre.empty() ? nullptr : m.q.pre.data(); }; auto last = [&](int k) { if (c & 1) { memset(q + (size_t)c * k, 0, k); sc[c] = 0; } };
-        for (int j = 0; j < c; j++) sc[j] = quant(o.p + (size_t)(a + j) * IN, pre(L->out), IN, q + (size_t)j * IN);
-        last(IN); P.to(P_NORM); US->mul(L->out.q, 0, DIM, c, q, sc, y, DIM); P.to(P_OUT);
-        for (int j = 0; j < c; j++) { float *r = x + (a + j) * step, n[DIM]; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + j * DIM + k)); const float m = norm(r, L->g2.data(), n, DIM); int8_t *b = q + (size_t)j * DIM; sc[j] = pre(L->in) ? quant(n, pre(L->in), DIM, b) : to8(n, DIM, b, m); }
-        last(DIM); P.to(P_NORM); f4 top[FEW][4]; for (auto &t : top) for (auto &v : t) v = all(1e-9f);
-        for (int k = 0; k < HID; k += 64) { US->mul(L->in.q, k, k + 64, c, q, sc, T, 64); P.to(P_IN); for (int j = 0; j < c; j++) gelu(T + j * 64, &L->inb[k], hd + (size_t)j * HID + k, 64, top[j]); P.to(P_GELU); }
-        for (int j = 0; j < c; j++) { const float *r = hd + (size_t)j * HID; int8_t *b = q + (size_t)j * HID; sc[j] = pre(L->ff) ? quant(r, pre(L->ff), HID, b) : to8(r, HID, b, top4(top[j])); }
-        last(HID); P.to(P_GELU); US->mul(L->ff.q, 0, DIM, c, q, sc, y, DIM); P.to(P_FF);
-        for (int j = 0; j < c; j++) { float *r = x + (a + j) * step; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + j * DIM + k) + ld(&L->ffb[k])); } P.to(P_NORM); }
-};
 static void threads(const std::function<void(int)> &f) { // the One+ keeps cores 2 and 3 for itself unless a thread asks for one
     auto g = [&f](int i) {
 #if defined(__linux__) && defined(__arm__)
@@ -500,53 +431,6 @@ static void threads(const std::function<void(int)> &f) { // the One+ keeps cores
     std::vector<std::thread> v; for (int i = 0; i < NT; i++) v.emplace_back(g, i); for (auto &t : v) t.join();
 }
 
-// count sequences of S tokens, apart from each other and with their tokens step apart. Each thread takes one after another; who finds none left helps with the others'.
-static void run8(const Layer &L, const Rope &R, std::vector<Work> &w, float *x, size_t apart, size_t step, int count, int S) {
-    static std::vector<std::unique_ptr<Job>> jobs; while ((int)jobs.size() < NT) jobs.emplace_back(new Job); std::atomic<int> a{0}, left{count};
-    threads([&](int id) { Job &J = *jobs[id]; int kind, i;
-        for (int b; (b = a++) < count;) { J.start(L, R, x + b * apart, step, S); for (int s = 0; s < 3; s++) { J.open(s); while (J.take(kind, i)) J.piece(kind, i, w[id]); while (J.done.load(std::memory_order_acquire) < J.pieces(s)) std::this_thread::yield(); } left--; }
-        while (left > 0) { bool any = false; for (int o = 1; o < NT; o++) { Job &O = *jobs[(id + o) % NT]; if (O.take(kind, i)) O.piece(kind, i, w[id]), any = true; } if (!any) std::this_thread::yield(); } });
-}
-
-struct Model {
-    Gguf file; int depth, band[BANDS], start[BANDS]; std::vector<Layer> time, freq; std::vector<float> fin; struct Split { std::vector<float> g, b; Mat w; int n; } split[BANDS];
-    explicit Model(const char *path) : file(path) {
-        auto need = [&](const char *k, uint64_t v) { if (file.kv["bs_roformer." + std::string(k)] != v) die(std::string("this program can't run a model with another ") + k); };
-        need("dim", DIM); need("num_bands", BANDS); need("num_stems", STEMS); need("dim_head", DH); need("heads", HEADS); need("stft_n_fft", FFT); need("stft_hop_length", HOP); need("mlp_expansion_factor", 4); need("skip_connection", 0);
-        depth = (int)file.kv["bs_roformer.depth"]; int at = 0;
-        for (int b = 0; b < BANDS; b++) { const std::string p = "band_split." + std::to_string(b); Split &s = split[b]; s.n = (int)file.t[p + ".norm.weight"].d.at(0); band[b] = s.n; start[b] = at; at += s.n;
-            s.g = file.get(p + ".norm.weight", s.n); s.b = file.get(p + ".linear.bias", DIM); s.w.rows(file.get(p + ".linear.weight", (size_t)DIM * s.n).data(), s.n, DIM, s.n); }
-        if (at != FEAT) die("the model's bands don't add up");
-        if (file.bytes("blk.0.time_attn_qkv.weight")) USE8 = true;
-        time = std::vector<Layer>(depth); freq = std::vector<Layer>(depth);
-        for (int i = 0; i < depth; i++) { time[i].load(file, "blk." + std::to_string(i) + ".time"); freq[i].load(file, "blk." + std::to_string(i) + ".freq"); }
-        fin = file.get("final_norm.weight", DIM);
-    }
-    void block(int l, float *x, int T, std::vector<Work> &w, const Rope &Rt, const Rope &Rf) {
-        if (time[l].all8() && freq[l].all8()) { run8(time[l], Rt, w, x, DIM, BANDS * DIM, BANDS, T); run8(freq[l], Rf, w, x, BANDS * DIM, DIM, T, BANDS); return; }
-        std::atomic<int> a{0}; threads([&](int id) { for (int b; (b = a++) < BANDS;) { float *q = w[id].x.get((size_t)T * DIM); for (int t = 0; t < T; t++) memcpy(q + t * DIM, x + (size_t)(t * BANDS + b) * DIM, DIM * 4);
-                layer(time[l], Rt, w[id], T); for (int t = 0; t < T; t++) memcpy(x + (size_t)(t * BANDS + b) * DIM, q + t * DIM, DIM * 4); } });
-        a = 0; threads([&](int id) { for (int t; (t = a++) < T;) { const size_t n = (size_t)BANDS * DIM; float *q = w[id].x.get(n); memcpy(q, x + t * n, n * 4); layer(freq[l], Rf, w[id], BANDS); memcpy(x + t * n, q, n * 4); } });
-    }
-    // in[T][FEAT] -> x[T][BANDS][DIM]
-    void body(const float *in, int T, float *x, std::vector<Work> &w) {
-        const Rope Rt(T), Rf(BANDS); std::atomic<int> a{0};
-        threads([&](int id) { Buf q; for (int b; (b = a++) < BANDS;) { const Split &s = split[b]; float *n = q.get((size_t)T * s.n), *y = w[id].y.get((size_t)T * DIM); for (int t = 0; t < T; t++) norm(in + (size_t)t * FEAT + start[b], s.g.data(), n + (size_t)t * s.n, s.n);
-            gemm(s.w, T, n, s.n, y, DIM, w[id].tmp); for (int t = 0; t < T; t++) for (int k = 0; k < DIM; k += 4) st(x + (size_t)(t * BANDS + b) * DIM + k, ld(y + t * DIM + k) + ld(&s.b[k])); } });
-        for (int l = 0; l < depth; l++) block(l, x, T, w, Rt, Rf);
-        a = 0; threads([&](int) { for (int t; (t = a++) < T;) for (int b = 0; b < BANDS; b++) { float *r = x + (size_t)(t * BANDS + b) * DIM; norm(r, fin.data(), r, DIM); } });
-    }
-    // one stem's mask, x[T][BANDS][DIM] -> out[T][FEAT]; its weights are read, used and dropped
-    void head(int stem, const float *x, int T, float *out, std::vector<Work> &w) {
-        std::atomic<int> a{0};
-        threads([&](int id) { Work &k = w[id]; for (int b; (b = BANDS - 1 - a++) >= 0;) { const int n = band[b]; float *q = k.x.get((size_t)T * DIM), *hd = k.o.get((size_t)T * HID), *y = k.qkv.get((size_t)T * 2 * n);
-            const std::string p = "mask_est." + std::to_string(stem) + ".freq." + std::to_string(b) + ".mlp."; Weight A, B; A.load(file, p + "0.weight", HID, DIM, e8('a')); B.load(file, p + "2.weight", 2 * n, HID, e8('b')); const std::vector<float> ab = file.get(p + "0.bias", HID), bb = file.get(p + "2.bias", 2 * n);
-            for (int t = 0; t < T; t++) memcpy(q + t * DIM, x + (size_t)(t * BANDS + b) * DIM, DIM * 4);
-            A.mul(T, q, DIM, hd, HID, k.tmp); for (int t = 0; t < T; t++) { tanhs(hd + (size_t)t * HID, ab.data(), HID); }
-            B.mul(T, hd, HID, y, 2 * n, k.tmp); for (int t = 0; t < T; t++) { const float *r = y + (size_t)t * 2 * n; float *o = out + (size_t)t * FEAT + start[b]; for (int i = 0; i < n; i += 4) st(o + i, (ld(r + i) + ld(&bb[i])) * vsigmoid(ld(r + n + i) + ld(&bb[n + i]))); } } });
-    }
-};
-
 // ---------------------------------------------------------------- short-time Fourier transform
 typedef std::complex<float> cf;
 struct Fft { std::vector<cf> w; std::vector<int> r; float win[FFT];
@@ -555,23 +439,6 @@ struct Fft { std::vector<cf> w; std::vector<int> r; float win[FFT];
         for (int len = 2; len <= FFT; len <<= 1) { const int h = len / 2, s = FFT / len; for (int i = 0; i < FFT; i += len) for (int j = 0; j < h; j++) { const cf q = w[j * s], z = d[i + j + h]; const float wi = inv ? -q.imag() : q.imag(); const cf t(z.real() * q.real() - z.imag() * wi, z.real() * wi + z.imag() * q.real()), u = d[i + j]; d[i + j] = u + t; d[i + j + h] = u - t; } } }
 };
 static const Fft fft;
-// both channels in one transform; out[T][FEAT]: bin by bin, left re im, right re im
-static void stft(const float *a, int n, int T, float *out) { // a: interleaved stereo
-    std::atomic<int> k{0}; threads([&](int) { std::vector<cf> d(FFT); for (int t; (t = k++) < T;) {
-        for (int i = 0; i < FFT; i++) { int s = t * HOP + i - FFT / 2; if (s < 0) s = -s; if (s >= n) s = 2 * n - 2 - s; s = std::min(std::max(s, 0), n - 1); d[i] = cf(a[2 * s] * fft.win[i], a[2 * s + 1] * fft.win[i]); }
-        fft.run(d.data(), false); float *o = out + (size_t)t * FEAT; for (int b = 0; b < BINS; b++) { const cf p = d[b], q = std::conj(d[(FFT - b) % FFT]), l = (p + q) * .5f, r = (p - q) * cf(0, -.5f); o[4 * b] = l.real(); o[4 * b + 1] = l.imag(); o[4 * b + 2] = r.real(); o[4 * b + 3] = r.imag(); } } });
-}
-static void istft(const float *spec, const float *mask, int T, int n, float *out) { // spec times mask -> interleaved stereo
-    std::vector<float> fr((size_t)T * FFT * 2); std::atomic<int> k{0};
-    threads([&](int) { std::vector<cf> d(FFT); for (int t; (t = k++) < T;) { const float *s = spec + (size_t)t * FEAT, *m = mask + (size_t)t * FEAT;
-        for (int b = 0; b < BINS; b++) { cf l = cf(s[4 * b], s[4 * b + 1]) * cf(m[4 * b], m[4 * b + 1]), r = cf(s[4 * b + 2], s[4 * b + 3]) * cf(m[4 * b + 2], m[4 * b + 3]); if (b == 0) l = r = 0; if (b == BINS - 1) l = l.real(), r = r.real(); // no DC, as the model wants
-            d[b] = l + cf(0, 1) * r; if (b && b < BINS - 1) d[FFT - b] = std::conj(l) + cf(0, 1) * std::conj(r); }
-        fft.run(d.data(), true); float *o = &fr[(size_t)t * FFT * 2]; for (int i = 0; i < FFT; i++) { const float w = fft.win[i] / FFT; o[2 * i] = d[i].real() * w; o[2 * i + 1] = d[i].imag() * w; } } });
-    std::vector<float> ws(n, 0.f); memset(out, 0, (size_t)n * 8);
-    for (int t = 0; t < T; t++) for (int i = 0; i < FFT; i++) { const int s = t * HOP + i - FFT / 2; if (s < 0 || s >= n) continue; const float *o = &fr[(size_t)t * FFT * 2]; out[2 * s] += o[2 * i]; out[2 * s + 1] += o[2 * i + 1]; ws[s] += fft.win[i] * fft.win[i]; }
-    for (int s = 0; s < n; s++) if (ws[s] > 1e-8f) { out[2 * s] /= ws[s]; out[2 * s + 1] /= ws[s]; }
-}
-
 // ---------------------------------------------------------------- WAV files
 struct WavIn { // 44.1 kHz, read piece by piece as interleaved stereo
     FILE *f; int ty = 0, ch = 0, by = 0; int64_t data = 0; int n = 0;
@@ -632,57 +499,39 @@ static void pick(bool say) { // the fastest kernel on this machine
     US = &kerns[best];
 }
 // where the parts start; the last one ends with the sample
-constexpr int CHUNK = 176400, FADE = 14336;
+static int CHUNK = 176400; constexpr int FADE = 14336; // a part is 4 or 8 seconds long
 static std::vector<int> places(int n) { std::vector<int> at{0}; while (at.back() + CHUNK < n) at.push_back(std::min(at.back() + CHUNK - FADE, n - CHUNK)); return at; }
+struct Options { std::string in, to, only, calf; bool dump = false, plain = false; };
+
+namespace sw6 { // BS-RoFormer SW: six stems
+constexpr int LAYERS = 12, DIM = 256, BANDS = 62, STEMS = 6, HOP = 512; constexpr char KIND[] = "bs_roformer.";
+static const char *const stem_name[STEMS] = {"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"};
+#include "model.h"
+}
+namespace kim { // Mel-Band Kim and models of its shape, such as Karaoke by Gabox: one stem. Their bands overlap; what they say about the same frequency is averaged.
+constexpr int LAYERS = 6, DIM = 384, BANDS = 60, STEMS = 1, HOP = 441; constexpr char KIND[] = "mel_band_roformer.";
+static const char *const stem_name[STEMS] = {"Vocals"};
+#include "model.h"
+}
 
 int main(int c, char **v) {
     if (c == 4 && !strcmp(v[1], "-make")) { Gguf m(v[2]); make8(m, v[3]); return 0; }
     if (c < 4) die("stems <model.gguf> <in.wav> <out.wav> --chunk-size 176400 --overlap 1");
-    bool dump = false, plain = false; std::string only, calf; const std::string to = v[3];
+    Options o; o.in = v[2]; o.to = v[3];
     for (int i = 4; i < c; i++) { const std::string a = v[i]; const bool more = i + 1 < c;
-        if (a == "--chunk-size" && more) { if (atoi(v[++i]) != CHUNK) die("the parts must be 176400 samples long"); plain = true; }
-        else if (a == "--overlap" && more) { if (atoi(v[++i]) != 1) die("the overlap must be 1"); plain = true; }
-        else if (a == "-8") USE8 = true; else if (a == "-dump") dump = true;
+        if (a == "--chunk-size" && more) { CHUNK = atoi(v[++i]); o.plain = true; }
+        else if (a == "--overlap" && more) { if (atoi(v[++i]) != 1) die("the overlap must be 1"); o.plain = true; }
+        else if (a == "-8") USE8 = true; else if (a == "-dump") o.dump = true;
         else if (a == "-p" && more) PART = v[++i]; else if (a == "-a" && more) ALPHA = (float)atof(v[++i]);
-        else if ((a == "-cal" || a == "-c") && more) { CAL |= a == "-cal"; calf = v[++i]; }
-        else if (a == "-t" && more) NT = atoi(v[++i]); else if (a == "-s" && more) only = v[++i]; else die("unknown option " + a); }
-    if (const char *e = getenv("BSR_THREADS")) if (plain) NT = atoi(e);
-    if (const char *e = getenv("BSR_STEMS")) if (plain) only = e; // only these, by number: "0,3"; the others take time too
-    if (const char *e = getenv("BSR_XFADE")) if (plain && atoi(e) != FADE) die("the crossfade must be 14336 samples long");
+        else if ((a == "-cal" || a == "-c") && more) { CAL |= a == "-cal"; o.calf = v[++i]; }
+        else if (a == "-t" && more) NT = atoi(v[++i]); else if (a == "-l" && more) CHUNK = atoi(v[++i]); else if (a == "-s" && more) o.only = v[++i]; else die("unknown option " + a); }
+    if (const char *e = getenv("BSR_THREADS")) if (o.plain) NT = atoi(e);
+    if (const char *e = getenv("BSR_STEMS")) if (o.plain) o.only = e; // only these, by number: "0,3"; the others take time too
+    if (const char *e = getenv("BSR_XFADE")) if (o.plain && atoi(e) != FADE) die("the crossfade must be 14336 samples long");
+    if (CHUNK != 176400 && CHUNK != 352800) die("the parts must be 176400 or 352800 samples long");
     if (NT < 1 || NT > 64) die("needs 1 to 64 threads");
     guard();
-    static const char kinds[] = "qoif"; static const int sizes[] = {DIM, IN, DIM, HID};
-    if (FILE *f = calf.empty() ? nullptr : fopen(calf.c_str(), "rb")) { for (int l = 0; l < 24; l++) for (int k = 0; k < 4; k++) { auto &a = ACT["blk." + std::to_string(l / 2) + (l & 1 ? ".freq" : ".time") + kinds[k]]; a.resize(sizes[k]); if (fread(a.data(), 4, sizes[k], f) != (size_t)sizes[k]) die("the scale file is too short"); } fclose(f); } else if (!calf.empty() && !CAL) die("can't open " + calf);
-    double t0 = now(); WavIn in(v[2]); if (in.n < 1) die("the sample is empty");
-    // a sample shorter than one transform is split with silence after it, which isn't written
-    const int real = in.n, n = std::max(real, FFT);
-    STAT = !plain; pick(!plain); Model m(v[1]);
-    if (!plain) printf("model ready in %.1f s, %s weights, %d threads; %.1f s of audio\n", now() - t0, USE8 ? "8-bit" : "float", NT, real / 44100.), fflush(stdout);
-    std::vector<int> want; for (int s = 0; s < STEMS; s++) if (only.empty() || ("," + only + ",").find("," + (plain ? std::to_string(s) : std::string(stem_name[s])) + ",") != std::string::npos) want.push_back(s);
-    if (want.empty()) die("no such stem");
-    std::vector<WavOut> out;
-    if (!dump && !CAL) for (int s : want) out.emplace_back(plain ? to.substr(0, to.size() - (to.size() > 4 && to.compare(to.size() - 4, 4, ".wav") == 0 ? 4 : 0)) + "_stem_" + std::to_string(s) + ".wav" : to + "/" + stem_name[s] + ".wav", real);
-    std::vector<Work> w(NT); const std::vector<int> at = places(n); std::vector<std::vector<float>> tail(want.size(), std::vector<float>(FADE * 2)); t0 = now();
-    for (size_t k = 0; k < at.size(); k++) {
-        const int s0 = at[k], len = std::min(CHUNK, n - s0), T = 1 + len / HOP; const bool last = k + 1 == at.size();
-        // this part is written from where the last one's crossfade starts to where its own starts
-        const int from = k ? at[k - 1] + CHUNK - FADE - s0 : 0, till = last ? len : CHUNK - FADE;
-        Buf spec((size_t)T * FEAT), x((size_t)T * BANDS * DIM), mask((size_t)T * FEAT); std::vector<float> a((size_t)len * 2, 0.f);
-        in.get(s0, std::min(len, real - s0), a.data()); stft(a.data(), len, T, spec.p); m.body(spec.p, T, x.p, w); if (CAL) continue;
-        for (size_t i = 0; i < want.size(); i++) { m.head(want[i], x.p, T, mask.p, w);
-            if (dump) { FILE *f = fopen((to + "/mask" + std::to_string(want[i]) + ".f32").c_str(), "wb"); if (!f) die("can't write the masks"); fwrite(mask.p, 4, (size_t)T * FEAT, f); fclose(f); continue; }
-            istft(spec.p, mask.p, T, len, a.data()); std::vector<float> &e = tail[i];
-            if (k) for (int j = 0; j < FADE; j++) { const float g = (j + .5f) / FADE; for (int s = 0; s < 2; s++) { float &o = a[2 * (size_t)(from + j) + s]; o = e[2 * j + s] * (1 - g) + o * g; } }
-            out[i].put(&a[2 * (size_t)from], (size_t)(std::min(till, real - s0) - from));
-            if (!last) memcpy(e.data(), &a[2 * (size_t)till], FADE * 8); }
-        if (dump) return 0;
-        if (plain) { if (last) for (WavOut &o : out) o.close(); printf("%3d %%\r", (int)(100 * (k + 1) / at.size())); }
-        else { printf("chunk %zu of %zu, %.1f s\n", k + 1, at.size(), now() - t0); state(); }
-        fflush(stdout); }
-    if (plain) return 0;
-    double all_ = 0; for (auto &q : w) for (int i = 0; i < P_N; i++) spent[i] += q.part[i], all_ += q.part[i]; for (int i = 0; i < P_N; i++) printf("  %-22s %5.1f s %4.1f %%\n", part_name[i], spent[i], 100 * spent[i] / all_);
-    if (CAL) { FILE *f = fopen(calf.c_str(), "wb"); if (!f) die("can't write " + calf); for (int l = 0; l < 24; l++) for (int k = 0; k < 4; k++) fwrite(ACT["blk." + std::to_string(l / 2) + (l & 1 ? ".freq" : ".time") + kinds[k]].data(), 4, sizes[k], f); fclose(f); printf("scales written\n"); return 0; }
-    for (WavOut &o : out) o.close();
-    printf("done in %.1f s\n", now() - t0);
+    Gguf file(v[1]);
+    if (file.kv.count("mel_band_roformer.dim")) kim::split(file, o); else sw6::split(file, o);
     return 0;
 }

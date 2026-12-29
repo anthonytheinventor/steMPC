@@ -24,8 +24,17 @@ func TestLineup(t *testing.T) {
 	gen1 = was
 	asGen1(t)
 	l := lineup(models, "")
-	if len(l) != len(eightBit) || l[0].ID != "sw6-8bit" || l[0].Name != "BS-RoFormer SW 8-bit" || l[0].Eight != eightBit["sw6"] {
+	if len(l) != len(eightBit) || l[0].ID != "sw6-8bit" || l[0].Name != "BS-RoFormer SW 8-bit" || l[0].Eight != eightBit["sw6"].size {
 		t.Fatal(l)
+	}
+	if k := l[1]; k.ID != "kim-8bit" || k.Name != "Mel-Band Kim 8-bit" || k.Eight != eightBit["kim"].size || len(k.Stems) != 1 || k.Rest != "Music" {
+		t.Fatal(k)
+	}
+	if k := l[2]; k.ID != "kar-gabox-8bit" || k.Name != "Karaoke by Gabox 8-bit" || k.Eight != eightBit["kar-gabox"].size || len(k.Stems) != 1 || k.Rest != "Backing" || k.chunkSize() != 352800 || l[1].chunkSize() != 176400 {
+		t.Fatal(k)
+	}
+	if a, b := needMB(l[0], 60), needMB(l[1], 60); a != 440 || b != 490 {
+		t.Error("memory for a split", a, b)
 	}
 	// other MPCs have every model, in full, whatever a Gen1 MPC left on the same card
 	if len(full) != len(models) {
@@ -45,7 +54,7 @@ func TestLineup(t *testing.T) {
 		t.Error("a Gen1 MPC doesn't find its own stem")
 	}
 	for i, m := range full {
-		if m.Eight != 0 || m.ID != models[i].ID || m.Name != models[i].Name || m.Size != models[i].Size || m.path(d) != models[i].path(d) || m.installed(d) {
+		if m.Eight != 0 || m.chunkSize() != chunk || m.ID != models[i].ID || m.Name != models[i].Name || m.Size != models[i].Size || m.path(d) != models[i].path(d) || m.installed(d) {
 			t.Error("not the full model", m)
 		}
 		if _, _, ok := b.has(m, "Drums"); ok || b.file(m, "Drums") == b.file(l[0], "Drums") {
