@@ -17,15 +17,139 @@ type shelf struct {
 	used   string // ids: the one that splits
 	look   string // and the one whose details were opened
 	open   bool
-	more   bool // the whole catalogue is listed
-	sure   bool // asking whether to remove it
+	group  int       // of groups: which models are listed
+	snap   *snapshot // while publish runs
+	had    []string  // the places models could be when last looked
+	sure   bool      // asking whether to remove it
 	dlBusy bool
 	dlText string // progress, or what went wrong
 	dlProg float64
 }
 
+// groups are the buttons under the list, in the order of GROUPS in plugin/engine.c.
+var groups = []string{"", "instruments", "vocals", "cleanup"}
+
 // modelDir is the one folder an update of the plugin keeps, so what the user chose is there too.
 func (s *service) modelDir() string { return filepath.Join(s.dir, "models") }
+
+const driveDir = "steMPC Models" // on a drive the user chose for downloads
+
+// stores are the places to download to: with the plugin, then each other attached drive.
+func (s *service) stores() []string {
+	l := []string{s.modelDir()}
+	for _, d := range s.attached() {
+		if !strings.HasPrefix(s.dir, d+"/") {
+			l = append(l, filepath.Join(d, driveDir))
+		}
+	}
+	return l
+}
+
+func (s *service) attached() []string {
+	if s.snap != nil {
+		return s.snap.drives
+	}
+	if s.drives == nil {
+		return nil
+	}
+	return forModels(s.drives())
+}
+
+// snapshot is what is on the drives, read once for all the questions a screen has. Asking the drives for each model took
+// more than a second.
+type snapshot struct {
+	drives []string
+	size   map[string]int64 // of the files in shelves()
+}
+
+func (s *service) takeSnapshot() *snapshot {
+	n := &snapshot{drives: s.attached(), size: map[string]int64{}}
+	for _, d := range s.shelves() {
+		l, _ := os.ReadDir(d)
+		for _, e := range l {
+			if strings.Contains(e.Name(), ".gguf") && !strings.HasPrefix(e.Name(), ".") {
+				if st, err := e.Info(); err == nil && st.Mode().IsRegular() {
+					n.size[filepath.Join(d, e.Name())] = st.Size()
+				}
+			}
+		}
+	}
+	return n
+}
+
+func (s *service) isIn(m model, dir string) bool {
+	if s.snap != nil {
+		return m.kept() > 0 && s.snap.size[m.path(dir)] == m.kept()
+	}
+	return m.installed(dir)
+}
+
+func (s *service) partIn(m model, dir string) bool {
+	if s.snap != nil {
+		_, ok := s.snap.size[m.path(dir)+".part"]
+		return ok
+	}
+	_, err := os.Stat(m.path(dir) + ".part")
+	return err == nil
+}
+
+// shelves are all the places a model can be. The plugin's own drive may have a folder too, from when steMPC was on another.
+func (s *service) shelves() []string {
+	l := []string{s.modelDir()}
+	for _, d := range s.attached() {
+		l = append(l, filepath.Join(d, driveDir))
+	}
+	return l
+}
+
+// place is the name of the drive one of those is on.
+func (s *service) place(dir string) string {
+	for _, d := range s.attached() {
+		if d != "/nvme" && strings.HasPrefix(dir, d+"/") {
+			return filepath.Base(d)
+		}
+	}
+	return "Internal"
+}
+
+// store is where downloads go. A drive that isn't there leaves the plugin's own folder.
+func (s *service) store() string {
+	if p := filepath.Join(s.Drive, driveDir); s.Drive != "" && slices.Contains(s.stores(), p) {
+		return p
+	}
+	return s.modelDir()
+}
+
+// nextStore goes to the next place for downloads. Models that are here stay where they are.
+func (s *service) nextStore() {
+	l := s.stores()
+	i := slices.Index(l, s.store()) + 1
+	s.Drive = ""
+	if i < len(l) {
+		s.Drive = filepath.Dir(l[i])
+	}
+	s.saveSettings()
+}
+
+// home is the folder a model is in, or a download of it that was broken off; else where it would go.
+func (s *service) home(m model) string {
+	l := s.shelves()
+	for _, d := range l {
+		if s.isIn(m, d) {
+			return d
+		}
+	}
+	for _, d := range l {
+		if s.partIn(m, d) {
+			return d
+		}
+	}
+	return s.store()
+}
+
+func (s *service) has(m model) bool { return s.isIn(m, s.home(m)) }
+
+func (s *service) broken(m model) bool { return s.partIn(m, s.home(m)) }
 
 func (s *service) byID(id string) model {
 	for _, m := range s.models {
@@ -41,16 +165,17 @@ func (s *service) model() model { return s.byID(s.used) }
 // looked is the model whose details are on show.
 func (s *service) looked() model { return s.byID(s.look) }
 
-// listed is the first choices and everything that is installed, or with "more" all of them, sorted.
+// listed is the models of the chosen group, sorted.
 func (s *service) listed() (l []model) {
 	for _, m := range s.models {
-		if s.more || m.Top || m.installed(s.modelDir()) || s.dlBusy && m.ID == s.look {
+		here := s.has(m) || s.broken(m) || s.dlBusy && m.ID == s.look
+		if (!m.Old || here) && (s.group == 0 || m.Group == groups[s.group]) {
 			l = append(l, m)
 		}
 	}
 	state := func(m model) int {
 		switch {
-		case !m.installed(s.modelDir()):
+		case !s.has(m):
 			return 2
 		case m.ID == s.used:
 			return 0
@@ -94,7 +219,7 @@ func (s *service) lookAt(id string) {
 }
 
 func (s *service) useModel(m model) {
-	if !m.installed(s.modelDir()) {
+	if !s.has(m) {
 		return
 	}
 	if m.ID != s.used {
@@ -104,6 +229,7 @@ func (s *service) useModel(m model) {
 	if s.phase == "model" {
 		s.settle()
 	}
+	s.again()
 }
 
 // discard removes the model on show, in two presses. A download that was broken off goes too.
@@ -117,7 +243,8 @@ func (s *service) discard(what string) {
 		return
 	}
 	s.sure = false
-	for _, p := range []string{m.path(s.modelDir()), m.path(s.modelDir()) + ".part", m.path(s.modelDir()) + ".new"} {
+	p := m.path(s.home(m))
+	for _, p := range []string{p, p + ".part", p + ".new"} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			s.dlText = err.Error()
 			return
@@ -130,9 +257,9 @@ func (s *service) discard(what string) {
 
 // pickInstalled falls back to a model that is there when the one in use isn't.
 func (s *service) pickInstalled() {
-	if !s.model().installed(s.modelDir()) {
+	if !s.has(s.model()) {
 		for _, m := range s.models {
-			if m.installed(s.modelDir()) {
+			if s.has(m) {
 				s.used = m.ID
 				break
 			}
@@ -145,11 +272,28 @@ func (s *service) pickInstalled() {
 
 func (s *service) loadModels() {
 	s.loadSettings()
+	s.chosen()
+	s.look = s.used
+	s.had = s.shelves()
+}
+
+// chosen goes back to the model the user picked, or to another one that is here.
+func (s *service) chosen() {
 	b, _ := os.ReadFile(filepath.Join(s.modelDir(), "in-use"))
 	s.used = string(b)
 	s.used = s.model().ID // nothing chosen yet, or something that is no longer listed: the default
 	s.pickInstalled()
-	s.look = s.used
+}
+
+// checkDrives looks for models again when a drive was plugged in or pulled out.
+func (s *service) checkDrives() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now := s.shelves(); s.cancel == nil && !slices.Equal(now, s.had) {
+		s.had = now
+		s.chosen()
+		s.publish()
+	}
 }
 
 func mb(n int64) string {
@@ -159,19 +303,23 @@ func mb(n int64) string {
 	return fmt.Sprintf("%d MB", (n+5e5)/1e6)
 }
 
-// disk tells how many models there are, how much room they take, broken-off downloads included, and how much is left.
+// disk tells how many models there are, and, where downloads go, how much room they take, broken-off downloads
+// included, and how much is left.
 func (s *service) disk() (n int, used, free int64) {
-	l, _ := os.ReadDir(s.modelDir())
-	for _, e := range l {
-		if st, err := e.Info(); err == nil && st.Mode().IsRegular() {
-			used += st.Size()
-			if strings.HasSuffix(e.Name(), ".gguf") {
-				n++
-			}
+	at, snap := s.store(), s.snap
+	if snap == nil {
+		snap = s.takeSnapshot()
+	}
+	for p, size := range snap.size {
+		if s.place(p) == s.place(at) {
+			used += size
+		}
+		if strings.HasSuffix(p, ".gguf") {
+			n++
 		}
 	}
 	var fs syscall.Statfs_t
-	if syscall.Statfs(s.dir, &fs) == nil {
+	if syscall.Statfs(filepath.Dir(at), &fs) == nil {
 		free = int64(fs.Bavail) * int64(fs.Bsize)
 	}
 	return
@@ -179,8 +327,7 @@ func (s *service) disk() (n int, used, free int64) {
 
 // action is what the details page offers for a model.
 func (s *service) action(m model) string {
-	have := m.installed(s.modelDir())
-	_, err := os.Stat(m.path(s.modelDir()) + ".part")
+	have := s.has(m)
 	switch {
 	case s.dlBusy:
 		return "busy"
@@ -190,7 +337,7 @@ func (s *service) action(m model) string {
 		return "used"
 	case have:
 		return "installed"
-	case err == nil:
+	case s.broken(m):
 		return "part"
 	}
 	return "none"
@@ -198,17 +345,16 @@ func (s *service) action(m model) string {
 
 // button is what the list says about a model, what a touch there does, and how it looks: 1 selected, 2 and 3 buttons, 4 busy.
 func (s *service) button(m model) (text, does string, look int) {
-	_, err := os.Stat(m.path(s.modelDir()) + ".part")
 	switch {
-	case m.installed(s.modelDir()) && m.ID == s.used:
+	case s.has(m) && m.ID == s.used:
 		return "Selected", "", 1
-	case m.installed(s.modelDir()):
+	case s.has(m):
 		return "Select", "use " + m.ID, 2
 	case s.dlBusy && m.ID == s.look:
 		return fmt.Sprintf("%.0f%%", s.dlProg*100), "", 4
 	case s.dlText != "" && m.ID == s.look:
 		return "Try again", "get " + m.ID, 3
-	case err == nil:
+	case s.broken(m):
 		return "Resume", "get " + m.ID, 3
 	}
 	return "Get", "get " + m.ID, 3
@@ -228,13 +374,14 @@ func (m model) terms() (short, note string) {
 func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 	n, used, free := s.disk()
 	inUse := "None"
-	if s.model().installed(s.modelDir()) {
+	if s.has(s.model()) {
 		inUse = s.model().Name
 	}
 	put("suse", inUse)
 	put("scount", fmt.Sprint(n))
 	put("sused", mb(used))
 	put("sfree", mb(free))
+	put("store", s.place(s.store()))
 
 	m, act := s.looked(), "hidden"
 	view := "list"
@@ -256,6 +403,11 @@ func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 	if m.Size > 0 {
 		put("dsize", mb(m.Size))
 	}
+	where := s.place(s.home(m))
+	if !s.has(m) {
+		where = "Will download to " + where
+	}
+	put("dstore", where)
 	put("dlicence", short)
 	put("dnote", note)
 	by := m.By
@@ -265,20 +417,15 @@ func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 	put("dby", by)
 	put("dlink", "huggingface.co/"+m.Repo)
 
-	l := s.listed()
-	for _, m := range l {
+	put("group", fmt.Sprint(s.group+1))
+	for _, m := range s.listed() {
 		size, stems := "", ""
 		if m.Size > 0 {
 			size, stems = mb(m.Size), fmt.Sprint(len(m.names()))
 		}
 		short, _ := m.terms()
 		state, does, look := s.button(m)
-		row(o, "model", state == "Selected", "open "+m.ID, m.Name, size, stems, short, state, does, fmt.Sprint(look))
-	}
-	if s.more {
-		row(o, "model", false, "more", "Show fewer")
-	} else if n := len(s.models) - len(l); n > 0 {
-		row(o, "model", false, "more", fmt.Sprintf("View %d more", n))
+		row(o, "model", state == "Selected", "open "+m.ID, m.Name, size, stems, short, state, does, fmt.Sprint(look), m.About)
 	}
 
 	put("umodel", s.model().Name)

@@ -24,9 +24,11 @@ type model struct {
 	SHA256, URL, Local            string
 	Size                          int64
 	Eight                         int64    `json:"-"` // its size on a Gen1 MPC, where it is kept with 8-bit weights; 0 on others
+	engine                        string   // what makes that one
 	Stems                         []string // the engine's output order
 	Rest, About, Licence          string
-	Top                           bool // listed first
+	Group                         string // instruments, vocals or cleanup
+	Old                           bool   // no longer offered; listed only where it is installed
 }
 
 //go:embed catalog.json
@@ -57,11 +59,15 @@ func (m model) path(dir string) string {
 // installed means the full size is there: the checksum was checked before the file got its name.
 func (m model) installed(dir string) bool {
 	st, err := os.Stat(m.path(dir))
-	size := m.Size
+	return err == nil && m.kept() > 0 && st.Size() == m.kept()
+}
+
+// kept is the size of the file that stays on the drive.
+func (m model) kept() int64 {
 	if m.Eight > 0 {
-		size = m.Eight
+		return m.Eight
 	}
-	return err == nil && size > 0 && st.Size() == size
+	return m.Size
 }
 
 func fileSHA(path string) (string, error) {
@@ -128,7 +134,7 @@ func (m model) download(ctx context.Context, dir string, progress func(done int6
 	}
 	if m.Eight > 0 {
 		progress(-1)
-		return toEight(ctx, dir, part, m.path(dir))
+		return m.toEight(ctx, part, m.path(dir))
 	}
 	return os.Rename(part, m.path(dir))
 }

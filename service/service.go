@@ -56,7 +56,7 @@ type service struct {
 // settle sets the phase for when nothing is going on.
 func (s *service) settle() {
 	s.prog, s.detail = 0, ""
-	if !s.model().installed(s.modelDir()) {
+	if !s.has(s.model()) {
 		s.phase, s.status = "model", ""
 		return
 	}
@@ -87,14 +87,20 @@ func row(o *strings.Builder, list string, on bool, cells ...string) {
 }
 
 func (s *service) publish() {
+	s.snap = s.takeSnapshot()
+	defer func() { s.snap = nil }()
 	var o strings.Builder
 	put := func(k, v string) { fmt.Fprintf(&o, "%s=%s\n", k, clean(v)) }
 	phase := s.phase
 	if phase == "ready" && s.sample == "" {
 		phase = "empty"
 	}
+	status := s.status
+	if phase == "ready" && s.tooDeep() {
+		phase, status = "empty", "Already split twice"
+	}
 	put("phase", phase)
-	put("status", s.status)
+	put("status", status)
 	put("detail", s.detail)
 	put("progress", fmt.Sprintf("%.3f", s.prog))
 	put("preview", strconv.Itoa(s.preview))
@@ -107,11 +113,9 @@ func (s *service) publish() {
 	put("psort", strconv.Itoa(s.PoolSort))
 	for _, t := range s.tree() {
 		p := s.pool[t.at]
-		top, under := p.name, ""
-		if t.under {
-			top, under = "", p.name
-		}
-		row(&o, "pool", p.name == s.name, top, strconv.Itoa(iconOf(p.stem)), under, strconv.Itoa(t.fold), p.length())
+		var at [maxDeep + 1]string // the screen has a text for each level
+		at[t.deep] = p.name
+		row(&o, "pool", p.name == s.name, at[0], strconv.Itoa(iconOf(p.stem)), at[1], strconv.Itoa(t.fold), p.length(), at[2])
 	}
 	if o.String() == s.last {
 		return
@@ -137,8 +141,10 @@ func (s *service) command(c string) {
 		n, _ = strconv.Atoi(arg)
 	}
 	switch f[0] {
-	case "more":
-		s.more = !s.more
+	case "group":
+		if n > 0 && n <= len(groups) {
+			s.group = n - 1
+		}
 		return
 	case "sort":
 		s.sortBy(n)
@@ -199,6 +205,8 @@ func (s *service) command(c string) {
 			arg = s.look
 		}
 		s.useModel(s.byID(arg))
+	case "store":
+		s.nextStore()
 	case "remove", "keep", "delete":
 		s.discard(f[0])
 	case "download", "get": // the one on show, or "get <id>" from the list
@@ -208,7 +216,7 @@ func (s *service) command(c string) {
 			}
 			s.look = arg
 		}
-		if m := s.looked(); m.Size > 0 && !m.installed(s.modelDir()) {
+		if m := s.looked(); m.Size > 0 && !s.has(m) {
 			s.dlBusy, s.sure, s.dlText, s.dlProg = true, false, "Connecting", 0
 			s.background(s.doDownload)
 		}
@@ -220,8 +228,15 @@ func (s *service) command(c string) {
 	case "start":
 		switch {
 		case s.phase == "model":
+		case !s.has(s.model()): // its drive was pulled out
+			gone := s.model().Name
+			if s.pickInstalled(); s.phase == "ready" {
+				s.detail = gone + " isn't on this MPC now"
+			}
 		case s.sample == "":
 			s.status = "Pick a sample first"
+		case s.tooDeep():
+			s.settle()
 		default:
 			s.phase, s.status, s.preview = "work", "Starting", 0
 			s.previews++
@@ -236,6 +251,7 @@ type settings struct {
 	Off      []string // stems that aren't wanted
 	// The column each list is sorted by, from 1; negative is the other way round.
 	ModelSort, PoolSort int
+	Drive               string // for downloads; "" is the plugin's own folder
 }
 
 func (s *service) saveSettings() {
@@ -292,6 +308,14 @@ func (s *service) toggle(i int) {
 		s.Off = append(s.Off, name)
 	}
 	s.saveSettings()
+	s.again()
+}
+
+// again makes SPLIT work after a split, once something has changed that could give other stems. Until then it is off.
+func (s *service) again() {
+	if s.phase == "done" {
+		s.settle()
+	}
 }
 
 // iconOf is the place of a stem's picture in the plugin's strips; 0 is none.
@@ -299,13 +323,15 @@ func iconOf(stem string) int {
 	if stem == "" {
 		return 0
 	}
-	for i, l := range []string{"Drums", "Bass", "Vocals Lead Backing Male Female Voice Breath", "Guitar", "Piano", "Music Melody Rhythm"} {
-		if slices.Contains(strings.Fields(l), stem) {
-			return i + 1
-		}
+	if i := slices.Index(icons, stem); i >= 0 {
+		return i + 1
 	}
-	return 7
+	return slices.Index(icons, "Other") + 1
 }
+
+// icons are the stems' pictures, in the order of ICONS in plugin/make_art.py.
+var icons = []string{"Drums", "Bass", "Vocals", "Guitar", "Piano", "Music", "Other", "Melody", "Rhythm", "Lead", "Backing", "Male", "Female", "Voice", "Breath",
+	"Dry", "Reverb", "Echo", "Clean", "Noise", "Crowd"}
 
 const previewSeconds = 60
 
@@ -349,7 +375,7 @@ func (s *service) background(job func(context.Context) error) {
 			if err != nil && !stopped {
 				log.Print(err)
 				s.dlText = err.Error()
-			} else if err == nil && !s.model().installed(s.modelDir()) { // the first one
+			} else if err == nil && !s.has(s.model()) { // the first one
 				s.useModel(s.looked())
 			}
 		case stopped && s.phase != "saved":
@@ -376,6 +402,7 @@ func (s *service) show(phase, status, detail string, p float64) {
 func (s *service) doDownload(ctx context.Context) error {
 	s.mu.Lock()
 	m := s.looked()
+	dir := s.home(m)
 	s.mu.Unlock()
 	show := func(text string, p float64) {
 		s.mu.Lock()
@@ -384,7 +411,7 @@ func (s *service) doDownload(ctx context.Context) error {
 		s.publish()
 	}
 	var shown time.Time
-	return m.download(ctx, s.modelDir(), func(n int64) {
+	return m.download(ctx, dir, func(n int64) {
 		if n < 0 {
 			show("Converting it for this MPC", 1)
 		} else if n == m.Size {

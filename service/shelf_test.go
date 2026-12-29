@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,14 +73,17 @@ func TestToF16(t *testing.T) {
 }
 
 func TestCatalogue(t *testing.T) {
-	top, ids := 0, map[string]bool{}
+	offered, ids := map[string]int{}, map[string]bool{}
 	for _, m := range models {
 		if m.ID == "" || ids[m.ID] || m.Name == "" || m.About == "" || m.Licence == "" || m.Size == 0 || len(m.SHA256) != 64 || len(m.Rev) != 40 {
 			t.Error("incomplete", m)
 		}
 		ids[m.ID] = true
-		if m.Top {
-			top++
+		if !slices.Contains(groups[1:], m.Group) {
+			t.Error(m.ID, m.Group)
+		}
+		if !m.Old {
+			offered[m.Group]++
 		}
 		if n := len(m.shown()); n < 2 || n > maxStems {
 			t.Error(m.ID, n)
@@ -87,8 +92,8 @@ func TestCatalogue(t *testing.T) {
 			t.Error(m.url())
 		}
 	}
-	if top != 4 {
-		t.Error(top, "listed first")
+	if models[0].Old || len(offered) != len(groups)-1 {
+		t.Error("a group with nothing in it", offered)
 	}
 }
 
@@ -133,13 +138,13 @@ func TestSecondModel(t *testing.T) {
 	}
 	s.command("back")
 	s.command("get two") // from the list; it doesn't take over from the one in use
-	waitFor(t, s, "the download", func() bool { return strings.Contains(s.last, "\tSelect\tuse two\t2\n") && s.cancel == nil })
+	waitFor(t, s, "the download", func() bool { return strings.Contains(s.last, "\tSelect\tuse two\t2\t") && s.cancel == nil })
 	s.command("use two")
 	s.command("open two")
 	if !s.says("act=used") {
 		t.Fatal(s.last)
 	}
-	if !s.says("opt1=Vocals") || !s.says("opt2=Music") || !s.says("opt3=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\t\t1\n") {
+	if !s.says("opt1=Vocals") || !s.says("opt2=Music") || !s.says("opt3=") || !strings.Contains(s.last, "\tTwo\t0 MB\t2\tMIT\tSelected\t\t1\t") {
 		t.Fatal(s.last)
 	}
 	// as after a restart
@@ -195,24 +200,60 @@ func TestModelList(t *testing.T) {
 	if s.used != "sw6" || !s.says("suse=BS-RoFormer SW") || !s.says("scount=1") || !s.says("mview=list") || !s.says("act=hidden") {
 		t.Fatal(s.last)
 	}
-	s.models[0].Top = true
 	s.models = append(s.models[:1:1], models[1:]...)
-	count := func() int { return strings.Count("\n"+s.last, "\nmodel=") }
-	s.publish()
-	if count() != 5 || !strings.Contains(s.last, "\nmodel=1\topen sw6\tBS-RoFormer SW\t") || !s.says("model=0\tmore\tView 58 more") {
-		t.Fatal(count(), s.last)
+	listed := func() (ids string) {
+		for _, l := range strings.Split(s.last, "\n") {
+			if f := strings.Split(l, "\t"); strings.HasPrefix(l, "model=") {
+				ids += strings.TrimPrefix(f[1], "open ") + " "
+			}
+		}
+		return
 	}
-	other := models[20] // an installed one joins the first four
+	want := func(ok func(model) bool) (n int) {
+		for _, m := range s.models {
+			if in := strings.Contains(" "+listed(), " "+m.ID+" "); in != ok(m) {
+				t.Fatal(m.ID, in, listed())
+			} else if in {
+				n++
+			}
+		}
+		return
+	}
+	s.publish()
+	if want(func(m model) bool { return !m.Old }) < 4 || !strings.Contains(s.last, "\nmodel=1\topen sw6\tBS-RoFormer SW\t") || !s.says("group=1") {
+		t.Fatal(s.last)
+	}
+	// one that is no longer offered shows up where it is installed, in its group, and can be used
+	other := models[slices.IndexFunc(models, func(m model) bool { return m.Old && m.Group == "vocals" })]
 	os.WriteFile(other.path(s.modelDir()), nil, 0644)
 	os.Truncate(other.path(s.modelDir()), other.Size)
 	s.publish()
-	if count() != 6 || !strings.Contains(s.last, "\topen "+other.ID+"\t") || !strings.Contains(s.last, "\tSelect\tuse "+other.ID+"\t2\n") || !s.says("scount=2") {
-		t.Fatal(count(), s.last)
+	want(func(m model) bool { return !m.Old || m.ID == other.ID })
+	if !strings.Contains(s.last, "\tSelect\tuse "+other.ID+"\t2\t") || !s.says("scount=2") {
+		t.Fatal(s.last)
 	}
-	s.command("more")
-	if count() != len(models)+1 || !s.says("model=0\tmore\tShow fewer") {
-		t.Fatal(count(), s.last)
+	for i, g := range groups[1:] {
+		s.command(fmt.Sprint("group ", i+2))
+		if want(func(m model) bool { return m.Group == g && (!m.Old || m.ID == other.ID) }) == 0 || !s.says(fmt.Sprint("group=", i+2)) {
+			t.Fatal(g, s.last)
+		}
 	}
+	s.command("group 9") // no such button
+	if !s.says("group=4") {
+		t.Fatal(s.last)
+	}
+	s.command("group 1")
+	// a download of one that was broken off can still be finished or thrown away
+	late := models[slices.IndexFunc(models, func(m model) bool { return m.Old && m.Group == "cleanup" })]
+	os.WriteFile(late.path(s.modelDir())+".part", []byte("x"), 0644)
+	s.publish()
+	want(func(m model) bool { return !m.Old || m.ID == other.ID || m.ID == late.ID })
+	s.command("open " + late.ID)
+	s.command("remove")
+	s.command("delete")
+	s.command("back")
+	want(func(m model) bool { return !m.Old || m.ID == other.ID })
+
 	s.command("open " + other.ID)
 	if !s.says("mview=detail") || !s.says("act=installed") || !s.says("dname="+other.Name) {
 		t.Fatal(s.last)
@@ -222,14 +263,13 @@ func TestModelList(t *testing.T) {
 		t.Fatal(s.used, s.last)
 	}
 	s.command("open nonsense")
-	s.command("open " + models[2].ID)
+	s.command("open " + models[1].ID)
 	s.command("use") // not installed
 	if s.used != other.ID || !s.says("act=none") {
 		t.Fatal(s.used, s.last)
 	}
 	s.command("back")
-	s.command("more")
-	if !s.says("mview=list") || !s.says("act=hidden") || count() != 6 {
+	if !s.says("mview=list") || !s.says("act=hidden") {
 		t.Fatal(s.last)
 	}
 }

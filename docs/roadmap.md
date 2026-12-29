@@ -2,7 +2,8 @@
 
 **TL;DR:** Two things are next. One is pulling a single instrument out of a sample, such as a sax or a violin. It sounded good on a Mac and
 should run on the engine steMPC already has. The other is splitting a drum track into kick, snare, toms, hi-hat and cymbals, which sounded
-good enough to try but needs a second engine. Neither has run on an MPC yet. Nothing here has a date.
+good enough to try but needs a second engine. Neither is perfect: results are
+mixed and depend on the sample. Neither has run on an MPC yet, and nothing here has a date.
 
 ## Single instruments
 
@@ -16,13 +17,30 @@ violin, organ, electric guitar, congas and so on. We tried some on 20-second exc
 - Harpsichord came out nearly silent on the Bach recording. There may not be one in it, so that one is untested.
 - The drum models in the set are weaker. See *Drum splitting* below.
 
+Expect mixed results. A model can miss its instrument, or let others through that sound like it, and how well it does depends on the sample.
+
+### What MVSep can target
+
+Some of these overlap, like strings and violin.
+
+| Group | Targets |
+|---|---|
+| Vocals | vocals, lead vocal, backing vocal |
+| Guitars and plucked | guitar, acoustic guitar, electric guitar, banjo, mandolin, ukulele, dobro, sitar, harp |
+| Bass | bass, double bass |
+| Keys | keys, piano, digital piano, organ, synth, harpsichord, accordion |
+| Strings | strings, bowed strings, violin, viola, cello |
+| Brass | brass, trumpet, trombone, French horn, tuba |
+| Winds | wind, woodwind, saxophone, flute, clarinet, oboe, bassoon, harmonica |
+| Drums and percussion | drums, kick, snare, toms, hi-hat, percussion, congas, tambourine, triangle, timpani, bells, glockenspiel, marimba, wind chimes |
+
 ### What it takes
 
 1. **Conversion.** Each model is a 78 MB PyTorch file and has to become a GGUF file. The layers have the same names as in models we already
    convert, so it should go through the converter we have. The MPC would do it after the download, so we don't host anyone's models.
 2. **Sharing the common part.** About 53 MB was identical in the files we compared. Keeping it once leaves about 25 MB per instrument.
 3. **A time on the MPC.** The models are of a similar size to the ones we run, so a similar time is likely. It hasn't been measured.
-4. **Choosing instruments.** One entry in MODELS with a list of instruments to tick, instead of an entry for each. SPLIT then offers the ones
+4. **Choosing instruments.** One entry under Instruments in MODELS with a list to tick, instead of an entry for each. SPLIT then offers the ones
    you have.
 5. **Several from one sample.** Each instrument is its own run, so three take three times as long. The instruments overlap, so each run works
    on what the last one left, and the parts add up to the sample.
@@ -42,7 +60,12 @@ DrumSep by aufr33 and jarredou, and with MVSep's single-drum models, on two 4-se
 - Neither loop had clear toms, so toms are still untested.
 - MVSep's drum models left the hi-hat almost silent and their toms partly repeated the kick.
 
-Two loops isn't much, so more drum tracks come first.
+Expect mixed results here too: parts of the kit bleed into each other, and similar sounds can land in the wrong stem. Two loops isn't much, so
+more drum tracks come first.
+
+### What DrumSep can target
+
+Kick, snare, toms, hi-hat and cymbals. Ride and crash share the cymbals stem.
 
 ### What it takes
 
@@ -57,18 +80,24 @@ Two loops isn't much, so more drum tracks come first.
    sound against 12 hasn't been compared.
 5. **Conversion.** The model is a 438 MB PyTorch file and has to become a GGUF file, at about half the size in 16-bit.
 6. **The plugin.** MODELS needs to know which engine a model uses, and SPLIT needs buttons for the drum stems.
+   MODELS would get a Drums button.
 7. **The license.** We haven't found one stated for this model. That has to be settled, or shown clearly in MODELS, before it's offered.
 
 ## Splitting a stem further
 
-Pick the drums stem you already made and split it into its parts. The pool list already shows stems under their sample, so the
-parts could go one level below. It makes the most sense together with drum splitting.
+A stem can be split once more, and its parts go one level below it in the pool list. That's as deep as it goes for now. To go further, you
+could move a stem to the top level and give it a name of its own. It would then be a sample like any other, with two levels
+below it again.
 
 ## More choice in the number of stems
 
-A 4-stem option (vocals, drums, bass and other) next to 2 and 6, from a model with a clear license if we can find one,
-and a clearer label in MODELS for how many stems a model can make.
+A 4-stem option (vocals, drums, bass and other) next to 2 and 6, from a model with a clear license if we can find one.
 
 ## Stems on their own track
 
 Put finished stems on a new track with pads already assigned, so they can be played right away.
+
+## Other models
+
+HTDemucs and SCNet are possible too, alone or blended with what we have. Each needs a second engine, and a blend adds up the time of its models, so
+only if listening tests make a case for it.

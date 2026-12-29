@@ -20,18 +20,12 @@ func asGen1(t *testing.T) {
 func TestLineup(t *testing.T) {
 	was := gen1
 	gen1 = false
-	full := lineup(models)
+	full := lineup(models, "")
 	gen1 = was
 	asGen1(t)
-	l := lineup(models)
+	l := lineup(models, "")
 	if len(l) != len(eightBit) || l[0].ID != "sw6-8bit" || l[0].Name != "BS-RoFormer SW 8-bit" || l[0].Eight != eightBit["sw6"] {
 		t.Fatal(l)
-	}
-	s := service{dir: t.TempDir(), shelf: shelf{models: l, used: l[0].ID}}
-	var o strings.Builder
-	s.putModels(func(k, v string) {}, &o)
-	if strings.Contains(o.String(), "View") {
-		t.Error("there is nothing more to view", o.String())
 	}
 	// other MPCs have every model, in full, whatever a Gen1 MPC left on the same card
 	if len(full) != len(models) {
@@ -60,6 +54,50 @@ func TestLineup(t *testing.T) {
 	}
 }
 
+// One card with models of both kinds: each MPC finds its own, also while the screen is drawn from a snapshot.
+func TestSharedDrive(t *testing.T) {
+	asGen1(t)
+	card := filepath.Join(t.TempDir(), "My Card")
+	on := func() []string { return []string{"/media/acvs-synths", "/media/az01-internal", card} }
+	eight := &service{dir: t.TempDir(), drives: on, shelf: shelf{models: lineup(models, "")}}
+	full := &service{dir: t.TempDir(), drives: on, shelf: shelf{models: models}}
+	if l := eight.stores(); len(l) != 2 || l[1] != filepath.Join(card, driveDir) {
+		t.Error("places to download to", l)
+	}
+	dir := filepath.Join(card, driveDir)
+	os.MkdirAll(dir, 0755)
+	put := func(m model) {
+		f, err := os.Create(m.path(dir))
+		if err != nil || f.Truncate(m.kept()) != nil || f.Close() != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, wantEight, wantFull bool) {
+		t.Helper()
+		for _, snap := range []bool{false, true} {
+			for _, c := range []struct {
+				s    *service
+				want bool
+			}{{eight, wantEight}, {full, wantFull}} {
+				if snap {
+					c.s.snap = c.s.takeSnapshot()
+				}
+				if c.s.has(c.s.models[0]) != c.want {
+					t.Error(what, c.s.models[0].Name, "snapshot", snap)
+				}
+				c.s.snap = nil
+			}
+		}
+	}
+	check("nothing", false, false)
+	put(eight.models[0])
+	check("8-bit", true, false)
+	put(full.models[0])
+	check("both", true, true)
+	os.Remove(eight.models[0].path(dir))
+	check("full", false, true)
+}
+
 // The download is F16; what stays is the smaller file the engine made from it.
 func TestDownloadGen1(t *testing.T) {
 	asGen1(t)
@@ -80,7 +118,7 @@ func TestDownloadGen1(t *testing.T) {
 		}
 		return strings.Join(n, " ")
 	}
-	m := model{ID: "m-8bit", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Eight: 5}
+	m := model{ID: "m-8bit", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Eight: 5, engine: filepath.Join(d, "bs_roformer-cli")}
 	cli("echo half > \"$3\"; echo 'no good'; exit 1\n")
 	if err := m.download(context.Background(), dir, func(int64) {}); err == nil || !strings.Contains(err.Error(), "no good") || m.installed(dir) || left() != "m-8bit.gguf.part" {
 		t.Fatal(err, left())

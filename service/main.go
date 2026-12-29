@@ -17,8 +17,6 @@ import (
 
 var version = "dev"
 
-const idleExit = 10 * time.Minute
-
 func main() {
 	log.SetFlags(0)
 	exe, err := os.Executable()
@@ -29,7 +27,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &service{dir: filepath.Dir(exe), run: "/run/stempc", shelf: shelf{models: lineup(models)}, seen: time.Now()}
+	s := &service{dir: filepath.Dir(exe), run: "/run/stempc", shelf: shelf{models: lineup(models, filepath.Dir(exe))}, seen: time.Now()}
 	if v := os.Getenv("STEMMER_RUN"); v != "" {
 		s.run = v
 	}
@@ -83,27 +81,28 @@ func main() {
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		t := time.NewTicker(5 * time.Second)
-		gone := 0
+		gone, next := 0, false
 		for {
 			select {
 			case <-quit:
 			case <-t.C:
 				s.mu.Lock()
 				busy := s.cancel != nil
-				idle := !busy && time.Since(s.seen) > idleExit
 				s.mu.Unlock()
+				leave := false
 				switch exeNow(exe, was) {
-				case exeReplaced: // the plugin starts the new one
-					idle = !busy
+				case exeReplaced:
+					leave, next = !busy, true
 				case exeGone:
-					if gone++; gone >= 6 { // 30 s: not just an update swapping folders
-						s.removeScript()
-						idle = true
+					if gone++; gone >= 6 && uninstalled() { // 30 s, in case it is being put back
+						s.cleanUp()
+						leave = true
 					}
 				default:
 					gone = 0
 				}
-				if !idle {
+				if !leave {
+					s.checkDrives()
 					s.checkLink()
 					continue
 				}
@@ -124,6 +123,9 @@ func main() {
 			}
 			os.Remove(sock)
 			os.Remove(filepath.Join(s.run, "state"))
+			if next { // carry on as the updated one
+				log.Print(syscall.Exec(exe, os.Args, os.Environ()))
+			}
 			os.Exit(0)
 		}
 	}()

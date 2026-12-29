@@ -84,7 +84,15 @@ M = [
     ("duet-aufr33", "Male-Female", "aufr33", "duet", "BS Roformer | Male-Female by aufr33"),
     ("viperx-1053", "ViperX 1053", "ViperX", "rhythm", "BS-Roformer-Viperx-1053"),
 ]
-TOP = {"sw6", "anvuew", "kim", "dereverb"}
+# The ones to choose from, and what each is good for ("" to say what it does). The scores are the ones published with python-audio-separator.
+# The rest stay in the file, marked old: they aren't offered, but whoever has one can go on using it.
+OFFERED = {
+    "sw6": "", "viperx-1053": "Drums and bass together, apart from the rest",
+    "kim": "Best published vocal score", "anvuew": "Vocals and music, the smallest download", "gabox-bs-voc": "Best published score for the music without vocals",
+    "kar-gabox": "Lead vocal apart from the backing vocals", "duet-aufr33": "Splits a duet into its two voices",
+    "dereverb": "", "deecho2": "", "denoise": "", "crowd": "Takes the audience off live recordings",
+}
+GROUPS = {"instruments": {"", "rhythm"}, "vocals": {"vocals", "both", "music", "lead", "lead2", "duet"}, "cleanup": {"dry", "echo", "echo2", "clean", "crowd", "breath"}}
 
 
 def entry(id, name, by, kind, repo, file, licence=None, **more):
@@ -100,8 +108,8 @@ L = [
     entry("gabox-fv6", "Vocals FV6", "Gabox", "vocals", CHEN, "GaboxR67/MelBandRoformers/melbandroformers/vocals/voc_fv6-FP16.gguf"),
 ] + [entry(i, n, by, k, LAIN, f"{f}/{f}-bf16.gguf") for i, n, by, k, f in M]
 order = {"": 0, "vocals": 1, "both": 2, "music": 3, "lead": 4, "lead2": 4}
-kind = {tuple(v[0]): k for k, v in KINDS.items()}
-L.sort(key=lambda m: (order.get(kind.get(tuple(m["stems"]), ""), 5)))
+kind = {tuple(v[0] + [v[1]]): k for k, v in KINDS.items()}
+L.sort(key=lambda m: (order.get(kind.get(tuple(m["stems"] + [m["rest"]]), ""), 5)))
 
 info = {}
 for r in (SW, CHEN, LAIN):
@@ -111,8 +119,10 @@ for m in L:
     d = info[m["repo"]]
     f = next(s for s in d["siblings"] if s["rfilename"] == m["file"])
     m.update(rev=d["sha"], size=f["size"], sha256=f["lfs"]["sha256"])
-    if m["id"] in TOP:
-        m["top"] = True
+    m["group"] = next(g for g, kinds in GROUPS.items() if kind.get(tuple(m["stems"] + [m["rest"]]), "") in kinds)
+    m["about"] = OFFERED.get(m["id"]) or m["about"]
+    if m["id"] not in OFFERED:
+        m["old"] = True
 names = collections.Counter(m["name"] for m in L)
 for m in L:
     if names[m["name"]] > 1:
@@ -121,4 +131,6 @@ assert len({m["name"] for m in L}) == len(L)
 assert len({m["id"] for m in L}) == len(L) and all(re.fullmatch(r"[a-z0-9-]+", m["id"]) for m in L)
 (ROOT / "service/catalog.json").write_text("[\n" + ",\n".join(json.dumps(m, ensure_ascii=False) for m in L) + "\n]\n")
 
-print(len(L), "models")
+assert OFFERED.keys() <= {m["id"] for m in L}
+for g in GROUPS:
+    print(g + ":", ", ".join(m["name"] for m in L if m["group"] == g and "old" not in m))

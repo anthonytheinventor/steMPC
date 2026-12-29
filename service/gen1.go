@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -20,13 +21,14 @@ var eightBit = map[string]int64{"sw6": 179451520}
 
 // lineup is the models this MPC can run. The 8-bit ones are models of their own, with their own file, name and record of stems: a card
 // or a folder of stems that moves to a Gen2 MPC must not pass them off as the full ones.
-func lineup(all []model) (l []model) {
+func lineup(all []model, dir string) (l []model) {
 	if !gen1 {
 		return all
 	}
 	for _, m := range all {
 		if m.Eight = eightBit[m.ID]; m.Eight > 0 {
 			m.ID, m.Name, m.Local = m.ID+"-8bit", m.Name+" 8-bit", ""
+			m.engine = filepath.Join(dir, "bs_roformer-cli")
 			l = append(l, m)
 		}
 	}
@@ -34,9 +36,9 @@ func lineup(all []model) (l []model) {
 }
 
 // toEight turns the downloaded F16 file into the smaller one the Gen1 engine reads, and removes the download.
-func toEight(ctx context.Context, dir, from, to string) error {
+func (m model) toEight(ctx context.Context, from, to string) error {
 	made := to + ".new"
-	c := exec.CommandContext(ctx, filepath.Join(filepath.Dir(dir), "bs_roformer-cli"), "-make", from, made)
+	c := exec.CommandContext(ctx, m.engine, "-make", from, made)
 	log := &tail{}
 	c.Stdout, c.Stderr = log, log
 	err := c.Run()
@@ -52,6 +54,16 @@ func toEight(ctx context.Context, dir, from, to string) error {
 		return err
 	}
 	return os.Remove(from)
+}
+
+// forModels leaves out what isn't a drive of the user's: a Gen1 MPC has its own partitions in /media too.
+func forModels(drives []string) (l []string) {
+	for _, d := range drives {
+		if n := filepath.Base(d); !gen1 || !strings.HasPrefix(n, "az01-") && !strings.HasPrefix(n, "acvs-") {
+			l = append(l, d)
+		}
+	}
+	return
 }
 
 // needMB is the free memory a split needs.

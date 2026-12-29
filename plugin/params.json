@@ -1327,6 +1327,276 @@
    "max": 1.0,
    "default": 0.5,
    "automatable": false
+  },
+  {
+   "key": "mabout_1",
+   "name": "About 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mabout_2",
+   "name": "About 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mabout_3",
+   "name": "About 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mabout_4",
+   "name": "About 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "mabout_5",
+   "name": "About 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "group_1",
+   "name": "Group 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "ogroup_1",
+   "name": "Show group 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "group_2",
+   "name": "Group 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "ogroup_2",
+   "name": "Show group 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "group_3",
+   "name": "Group 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "ogroup_3",
+   "name": "Show group 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "group_4",
+   "name": "Group 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "ogroup_4",
+   "name": "Show group 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "optbox_1",
+   "name": "Box 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "optbox_2",
+   "name": "Box 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "optbox_3",
+   "name": "Box 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "optbox_4",
+   "name": "Box 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "optbox_5",
+   "name": "Box 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "optbox_6",
+   "name": "Box 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "store",
+   "name": "Download to",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "ostore_1",
+   "name": "Change where to",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.5,
+   "automatable": false
+  },
+  {
+   "key": "deep_1",
+   "name": "Stem of a stem 1",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "deep_2",
+   "name": "Stem of a stem 2",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "deep_3",
+   "name": "Stem of a stem 3",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "deep_4",
+   "name": "Stem of a stem 4",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "deep_5",
+   "name": "Stem of a stem 5",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "deep_6",
+   "name": "Stem of a stem 6",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "deep_7",
+   "name": "Stem of a stem 7",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
+  },
+  {
+   "key": "nest_1",
+   "name": "Stem arrow 1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "nest_2",
+   "name": "Stem arrow 2",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "nest_3",
+   "name": "Stem arrow 3",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "nest_4",
+   "name": "Stem arrow 4",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "nest_5",
+   "name": "Stem arrow 5",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "nest_6",
+   "name": "Stem arrow 6",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "nest_7",
+   "name": "Stem arrow 7",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "automatable": false
+  },
+  {
+   "key": "dstore",
+   "name": "Model location",
+   "type": "readout",
+   "display": "string",
+   "automatable": false
   }
  ]
 }

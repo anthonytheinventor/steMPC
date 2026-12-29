@@ -96,7 +96,7 @@ func memAvailableMB() int {
 type made struct{ Path, Name string }
 
 // separate makes the wanted stems of a sample. It returns each one's file, and the stems left out for being silent.
-func separate(ctx context.Context, dir string, m model, want []string, src string, b *batch, progress func(float64, time.Duration, string)) (files map[string]string, silent []string, err error) {
+func separate(ctx context.Context, dir, file string, m model, want []string, src string, b *batch, progress func(float64, time.Duration, string)) (files map[string]string, silent []string, err error) {
 	w, err := wavHeader(src)
 	if err != nil {
 		return nil, nil, err
@@ -130,7 +130,7 @@ func separate(ctx context.Context, dir string, m model, want []string, src strin
 	if gen1 {
 		debug.FreeOSMemory() // the engine needs it more
 	}
-	if err = runEngine(ctx, dir, m, in, filepath.Join(work, "out.wav"), chunks(int64(frames)), func(p float64, left time.Duration) { progress(0.01+0.96*p, left, "Separating") }); err != nil {
+	if err = runEngine(ctx, dir, file, in, filepath.Join(work, "out.wav"), chunks(int64(frames)), func(p float64, left time.Duration) { progress(0.01+0.96*p, left, "Separating") }); err != nil {
 		return nil, nil, err
 	}
 	progress(0.97, 0, "Saving")
@@ -219,8 +219,8 @@ func fileName(n string) string {
 	return n
 }
 
-func runEngine(ctx context.Context, dir string, m model, in, out string, n int, progress func(float64, time.Duration)) error {
-	args := []string{filepath.Join(dir, "bs_roformer-cli"), m.path(filepath.Join(dir, "models")), in, out, "--chunk-size", strconv.Itoa(chunk), "--overlap", "1"}
+func runEngine(ctx context.Context, dir, file, in, out string, n int, progress func(float64, time.Duration)) error {
+	args := []string{filepath.Join(dir, "bs_roformer-cli"), file, in, out, "--chunk-size", strconv.Itoa(chunk), "--overlap", "1"}
 	if ts, err := exec.LookPath("taskset"); err == nil && runtime.NumCPU() >= 8 {
 		args = append([]string{ts, "ff"}, args...) // all eight cores: the fast ones (4-7) do most of it, the slow ones help
 	}
