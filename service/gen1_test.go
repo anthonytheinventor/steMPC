@@ -17,6 +17,17 @@ func asGen1(t *testing.T) {
 	t.Cleanup(func() { gen1 = was })
 }
 
+func pick(t *testing.T, l []model, id string) model {
+	t.Helper()
+	for _, m := range l {
+		if m.ID == id {
+			return m
+		}
+	}
+	t.Fatal("no", id)
+	return model{}
+}
+
 func TestLineup(t *testing.T) {
 	was := gen1
 	gen1 = false
@@ -27,14 +38,23 @@ func TestLineup(t *testing.T) {
 	if len(l) != len(eightBit) || l[0].ID != "sw6-8bit" || l[0].Name != "BS-RoFormer SW 8-bit" || l[0].Eight != eightBit["sw6"].size {
 		t.Fatal(l)
 	}
-	if k := l[1]; k.ID != "kim-8bit" || k.Name != "Mel-Band Kim 8-bit" || k.Eight != eightBit["kim"].size || len(k.Stems) != 1 || k.Rest != "Music" {
+	kim, kar := pick(t, l, "kim-8bit"), pick(t, l, "kar-gabox-8bit")
+	if k := kim; k.ID != "kim-8bit" || k.Name != "Mel-Band Kim 8-bit" || k.Eight != eightBit["kim"].size || len(k.Stems) != 1 || k.Rest != "Music" {
 		t.Fatal(k)
 	}
-	if k := l[2]; k.ID != "kar-gabox-8bit" || k.Name != "Karaoke by Gabox 8-bit" || k.Eight != eightBit["kar-gabox"].size || len(k.Stems) != 1 || k.Rest != "Backing" || k.chunkSize() != 352800 || l[1].chunkSize() != 176400 {
+	if k := kar; k.ID != "kar-gabox-8bit" || k.Name != "Karaoke by Gabox 8-bit" || k.Eight != eightBit["kar-gabox"].size || len(k.Stems) != 1 || k.Rest != "Backing" || k.chunkSize() != 352800 || kim.chunkSize() != 176400 {
 		t.Fatal(k)
 	}
-	if a, b := needMB(l[0], 60), needMB(l[1], 60); a != 440 || b != 490 {
+	if a, b := needMB(l[0], 60), needMB(kim, 60); a != 440 || b != 490 {
 		t.Error("memory for a split", a, b)
+	}
+	for _, m := range models { // every model that isn't an old one
+		if _, ok := eightBit[m.ID]; ok == m.Old {
+			t.Error("offered on Gen1:", m.ID, ok)
+		}
+	}
+	if a, b := kar.chunkTime(), pick(t, l, "duet-aufr33-8bit").chunkTime(); a != 72*time.Second || b != 47*time.Second {
+		t.Error("time for a chunk", a, b)
 	}
 	// other MPCs have every model, in full, whatever a Gen1 MPC left on the same card
 	if len(full) != len(models) {
@@ -117,7 +137,7 @@ func TestDownloadGen1(t *testing.T) {
 	dir := filepath.Join(d, "models")
 	src := filepath.Join(d, "src")
 	os.WriteFile(src, body, 0644)
-	sum, _ := fileSHA(src)
+	sum, _ := fileSHA(src, func(int64) {})
 	cli := func(text string) { os.WriteFile(filepath.Join(d, "bs_roformer-cli"), []byte("#!/bin/sh\n"+text), 0755) }
 	left := func() string {
 		l, _ := os.ReadDir(dir)
@@ -129,19 +149,27 @@ func TestDownloadGen1(t *testing.T) {
 	}
 	m := model{ID: "m-8bit", URL: srv.URL, SHA256: sum, Size: int64(len(body)), Eight: 5, engine: filepath.Join(d, "bs_roformer-cli")}
 	cli("echo half > \"$3\"; echo 'no good'; exit 1\n")
-	if err := m.download(context.Background(), dir, func(int64) {}); err == nil || !strings.Contains(err.Error(), "no good") || m.installed(dir) || left() != "m-8bit.gguf.part" {
+	if err := m.download(context.Background(), dir, func(step, float64) {}); err == nil || !strings.Contains(err.Error(), "no good") || m.installed(dir) || left() != "m-8bit.gguf.part" {
 		t.Fatal(err, left())
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer stop()
 	cli("echo half > \"$3\"; exec sleep 30\n")
-	if err := m.download(ctx, dir, func(int64) {}); err != ctx.Err() || err == nil || left() != "m-8bit.gguf.part" {
+	if err := m.download(ctx, dir, func(step, float64) {}); err != ctx.Err() || err == nil || left() != "m-8bit.gguf.part" {
 		t.Fatal(err, left())
 	}
-	cli("[ \"$1\" = -make ] && cmp -s \"$2\" \"" + src + "\" && echo four > \"$3\"\n")
-	converted := false
-	if err := m.download(context.Background(), dir, func(n int64) { converted = converted || n < 0 }); err != nil || !converted || !m.installed(dir) || left() != "m-8bit.gguf" {
-		t.Fatal(err, converted, left())
+	cli("[ \"$1\" = -make ] && cmp -s \"$2\" \"" + src + "\" && echo four > \"$3\" && printf ' 40 %%\\r100 %%\\r'\n")
+	reached := map[step]float64{}
+	if err := m.download(context.Background(), dir, func(s step, p float64) {
+		if p < reached[s] || p > 1 {
+			t.Error("the bar goes back", s, p)
+		}
+		reached[s] = p
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reached[converting] != 1 || !m.installed(dir) || left() != "m-8bit.gguf" {
+		t.Fatal(reached, left())
 	}
 }
 
@@ -215,5 +243,46 @@ func TestSizes(t *testing.T) {
 	s.publish()
 	if !strings.Contains(s.last, "\tMel-Band Kim 8-bit\t233 MB\t") || !s.says("dsize=233 MB") {
 		t.Fatal(s.last)
+	}
+}
+
+// The bar moves in each step of a download, on the page of the model and on the list.
+func TestBar(t *testing.T) {
+	asGen1(t)
+	d := t.TempDir()
+	src := filepath.Join(d, "src")
+	os.WriteFile(src, testGGUF("bs_roformer", 1, ggmlBF16, 20<<20), 0644)
+	size := int64(0)
+	if i, err := os.Stat(src); err == nil {
+		size = i.Size()
+	}
+	var sums, turned []int64
+	if _, err := fileSHA(src, func(n int64) { sums = append(sums, n) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := toF16(src, func(n int64) { turned = append(turned, n) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(sums) != int((size+1<<20-1)>>20) || sums[len(sums)-1] != size || len(turned) != 2 || turned[1] != 32<<20 {
+		t.Error(sums, turned, size)
+	}
+	at := []float64{}
+	w := percent{at: func(p float64) { at = append(at, p) }}
+	for _, s := range []string{"  7 %\r", " 40 ", "%\r", "a note\n", "100 %\r"} {
+		w.Write([]byte(s))
+	}
+	if len(at) != 3 || at[0] != .07 || at[1] != .4 || at[2] != 1 {
+		t.Error(at)
+	}
+	s, _ := newTestService(t)
+	s.dlBusy, s.dlProg, s.dlText, s.look = true, .5, "Converting it for this MPC", s.models[0].ID
+	s.publish()
+	if !s.says("act=loading") || !s.says("dlprogress=0.500") || !s.says("dltext=Converting it for this MPC") {
+		t.Error(s.last)
+	}
+	s.open = true
+	s.publish()
+	if !s.says("act=busy") {
+		t.Error(s.last)
 	}
 }

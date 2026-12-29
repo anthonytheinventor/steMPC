@@ -16,13 +16,27 @@ import (
 
 var gen1 = runtime.GOARCH == "arm"
 
-// eightBit has the models that engine runs: how large each is once its weights are 8-bit, the memory a split takes, and how
-// much of the sample it hears at a time, if not the usual 4 s. Karaoke was made for 11 s; with 8 it comes closer to that than with 4.
+// eightBit has the models that engine runs: how large each is once its weights are 8-bit, the memory a split takes, about how many
+// seconds 4 s of a sample take on an MPC One+ (timed for sw6, kim and kar-gabox, the others by their number of operations), and how much of the sample it hears at a time, if not the usual 4 s. Karaoke was made for
+// 11 s; with 8 it comes closer to that than with 4.
 var eightBit = map[string]struct {
-	size  int64
-	mb    int
-	chunk int
-}{"sw6": {179451520, 90, 0}, "kim": {233150912, 140, 0}, "kar-gabox": {233150912, 250, 2 * chunk}}
+	size    int64
+	mb      int
+	seconds float64
+	chunk   int
+}{
+	"sw6":          {179451520, 90, 38, 0},
+	"anvuew":       {53210976, 90, 36, 0},
+	"kim":          {233150912, 140, 34, 0},
+	"gabox-bs-voc": {163787648, 190, 115, 0},
+	"kar-gabox":    {233150912, 250, 36, 2 * chunk},
+	"dereverb":     {93292608, 130, 57, 0},
+	"deecho2":      {117368736, 100, 25, 0},
+	"denoise":      {233150912, 140, 34, 0},
+	"crowd":        {233150912, 140, 34, 0},
+	"duet-aufr33":  {135311520, 130, 47, 0},
+	"viperx-1053":  {101290368, 130, 60, 0},
+}
 
 // lineup is the models this MPC can run. The 8-bit ones are models of their own, with their own file, name and record of stems: a card
 // or a folder of stems that moves to a Gen2 MPC must not pass them off as the full ones.
@@ -41,11 +55,28 @@ func lineup(all []model, dir string) (l []model) {
 	return
 }
 
+// percent keeps what the engine writes, and passes on each "45 %" in it.
+type percent struct {
+	tail
+	at func(p float64)
+}
+
+func (w *percent) Write(p []byte) (int, error) {
+	w.tail.Write(p)
+	var n int
+	var sign string
+	if k, _ := fmt.Sscanf(w.last(), "%d %1s", &n, &sign); k == 2 && sign == "%" {
+		w.at(float64(n) / 100)
+	}
+	return len(p), nil
+}
+
 // toEight turns the downloaded F16 file into the smaller one the Gen1 engine reads, and removes the download.
-func (m model) toEight(ctx context.Context, from, to string) error {
+func (m model) toEight(ctx context.Context, from, to string, progress func(p float64)) error {
 	made := to + ".new"
 	c := exec.CommandContext(ctx, m.engine, "-make", from, made)
-	log := &tail{}
+	log := &percent{at: progress}
+	progress(0)
 	c.Stdout, c.Stderr = log, log
 	err := c.Run()
 	if ctx.Err() != nil {
@@ -80,13 +111,14 @@ func needMB(m model, seconds float64) int {
 	return 550 + int(m.Size/1e6) + int(seconds/60*450)
 }
 
-// usualChunk is how long a chunk takes with 6 stems, until this run has shown it.
-var usualChunk = func() time.Duration {
+// chunkTime is how long a chunk takes, until this run has shown it.
+func (m model) chunkTime() time.Duration {
+	each := 7. // on an MPC Live III
 	if gen1 {
-		return 38500 * time.Millisecond // on an MPC One+
+		each = eightBit[strings.TrimSuffix(m.ID, "-8bit")].seconds
 	}
-	return 7 * time.Second // on an MPC Live III
-}()
+	return time.Duration(each * float64(m.chunkSize()) / chunk * float64(time.Second))
+}
 
 // progressEvery is how often a split tells the screen how far it is. Drawing the page takes processor time, and on a Gen1 MPC the
 // engine uses all four cores.

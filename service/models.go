@@ -71,20 +71,38 @@ func (m model) kept() int64 {
 	return m.Size
 }
 
-func fileSHA(path string) (string, error) {
+func fileSHA(path string, progress func(done int64)) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil)), err
+	h, b := sha256.New(), make([]byte, 1<<20)
+	for done := int64(0); ; {
+		n, err := f.Read(b)
+		h.Write(b[:n])
+		if done += int64(n); err == io.EOF {
+			break
+		} else if err != nil {
+			return "", err
+		}
+		progress(done)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// download resumes a part file, checks the checksum, then puts the model in place. progress gets the bytes so far, and -1 while
-// the model is converted for a Gen1 MPC.
-func (m model) download(ctx context.Context, dir string, progress func(done int64)) error {
+// step is what a download is at. Only a Gen1 MPC converts.
+type step int
+
+const (
+	fetching step = iota
+	checking
+	converting
+)
+
+// download resumes a part file, checks the checksum, then puts the model in place. progress gets each step and how
+// much of it is done, from 0 to 1.
+func (m model) download(ctx context.Context, dir string, progress func(s step, done float64)) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -102,7 +120,7 @@ func (m model) download(ctx context.Context, dir string, progress func(done int6
 		return fmt.Errorf("not enough space: %d MB needed", (m.Size-have+m.Eight)>>20)
 	}
 	for try := 0; have < m.Size; try++ {
-		n, err := m.fetch(ctx, part, have, progress)
+		n, err := m.fetch(ctx, part, have, func(n int64) { progress(fetching, float64(n)/float64(m.Size)) })
 		if n > have {
 			try = 0
 		}
@@ -121,7 +139,9 @@ func (m model) download(ctx context.Context, dir string, progress func(done int6
 			}
 		}
 	}
-	sum, err := fileSHA(part)
+	// the first part of checking is the checksum, the rest the number format
+	const first = .25
+	sum, err := fileSHA(part, func(n int64) { progress(checking, first*float64(n)/float64(m.Size)) })
 	if err != nil {
 		return err
 	}
@@ -129,13 +149,12 @@ func (m model) download(ctx context.Context, dir string, progress func(done int6
 		os.Remove(part)
 		return errors.New("the downloaded model is not the expected file; it was deleted")
 	}
-	if err := toF16(part); err != nil {
+	if err := toF16(part, func(n int64) { progress(checking, first+(1-first)*float64(n)/float64(m.Size)) }); err != nil {
 		os.Remove(part)
 		return err
 	}
 	if m.Eight > 0 {
-		progress(-1)
-		return m.toEight(ctx, part, m.path(dir))
+		return m.toEight(ctx, part, m.path(dir), func(p float64) { progress(converting, p) })
 	}
 	return os.Rename(part, m.path(dir))
 }

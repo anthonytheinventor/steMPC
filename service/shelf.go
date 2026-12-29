@@ -395,6 +395,8 @@ func (s *service) putModels(put func(k, v string), o *strings.Builder) {
 	view := "list"
 	if s.open {
 		view, act = "detail", s.action(m)
+	} else if s.dlBusy {
+		act = "loading" // the list has a bar for it too
 	}
 	put("mview", view)
 	text := s.dlText

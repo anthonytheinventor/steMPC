@@ -138,7 +138,7 @@ func separate(ctx context.Context, dir, file string, m model, want []string, src
 	if gen1 {
 		debug.FreeOSMemory() // the engine needs it more
 	}
-	if err = runEngine(ctx, dir, file, in, filepath.Join(work, "out.wav"), m.chunkSize(), chunks(int64(frames), m.chunkSize()), func(p float64, left time.Duration) { progress(0.01+0.96*p, left, "Separating") }); err != nil {
+	if err = runEngine(ctx, dir, file, in, filepath.Join(work, "out.wav"), m, chunks(int64(frames), m.chunkSize()), func(p float64, left time.Duration) { progress(0.01+0.96*p, left, "Separating") }); err != nil {
 		return nil, nil, err
 	}
 	progress(0.97, 0, "Saving")
@@ -227,8 +227,8 @@ func fileName(n string) string {
 	return n
 }
 
-func runEngine(ctx context.Context, dir, file, in, out string, size, n int, progress func(float64, time.Duration)) error {
-	args := []string{filepath.Join(dir, "bs_roformer-cli"), file, in, out, "--chunk-size", strconv.Itoa(size), "--overlap", "1"}
+func runEngine(ctx context.Context, dir, file, in, out string, m model, n int, progress func(float64, time.Duration)) error {
+	args := []string{filepath.Join(dir, "bs_roformer-cli"), file, in, out, "--chunk-size", strconv.Itoa(m.chunkSize()), "--overlap", "1"}
 	if ts, err := exec.LookPath("taskset"); err == nil && runtime.NumCPU() >= 8 {
 		args = append([]string{ts, "ff"}, args...) // all eight cores: the fast ones (4-7) do most of it, the slow ones help
 	}
@@ -247,7 +247,7 @@ func runEngine(ctx context.Context, dir, file, in, out string, size, n int, prog
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	start := time.Now()
-	pace := &pace{n: n, first: usualChunk * time.Duration(size) / chunk}
+	pace := &pace{n: n, first: m.chunkTime()}
 	tick := time.NewTicker(progressEvery)
 	defer tick.Stop()
 	for {

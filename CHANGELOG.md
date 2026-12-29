@@ -7,8 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The 
 
 ### Added
 
-- Gen1 (32-bit) MPCs, in a zip of their own (`-mpc-armv7.zip`): the 6-stem model, Mel-Band Kim for vocals and Karaoke by Gabox for lead
-  and backing vocals, on a new engine written for their processor. A 15-second sample takes about 3 min 15 s with 6 stems on an MPC One+.
+- Gen1 (32-bit) MPCs, in a zip of their own (`-mpc-armv7.zip`): the same models in smaller 8-bit versions,
+  on a new engine written for their processor. A 15-second sample takes about 3 min 15 s with 6 stems on an MPC One+.
+- The model list shows a bar while a model downloads, and the bar also moves while the download is checked and, on Gen1, converted.
 
 ### Changed
 

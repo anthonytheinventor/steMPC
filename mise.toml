@@ -163,7 +163,7 @@ python "$O/tools/release.py" --so "$S/stempc.so" --skin "plugin/build/skin/jhirn
   --user-data models --min-os 3.11 --retire "Pragmatic Idealist - VST - steMPC" \
   --asset-name steMPC \
   --about "Splits a sample into stems on the MPC and adds them to the sample pool." \
-  --requires "a 32-bit MPC, MPC OS 3.11, with Preferences > Enhancements > Unverified Controller Scripts on. Downloads a model from Hugging Face on first use (350 or 460 MB, kept as 180 or 230 MB)." \
+  --requires "a 32-bit MPC, MPC OS 3.11, with Preferences > Enhancements > Unverified Controller Scripts on. Downloads a model from Hugging Face on first use (100 to 460 MB, kept as 50 to 230 MB)." \
   -o dist
 python tools/finish_zip.py "dist/steMPC-${VERSION%%-*}-mpc-armv7.zip"
 python "$O/tools/catalog_check.py" "dist/steMPC-${VERSION%%-*}-mpc-armv7.zip" --catalog --expect-id stempc --expect-repo "$STEMMER_REPO"

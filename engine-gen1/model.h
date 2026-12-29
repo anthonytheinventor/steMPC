@@ -1,5 +1,7 @@
-// The network and the split around it, for one shape of model. stems.cpp includes this once for each, in a namespace that has the numbers:
-// LAYERS, DIM (how wide a token is), BANDS, STEMS, HOP, stem_name and KIND (what the file calls them).
+// The network and the split around it, for one family of models. stems.cpp includes this once for each, in a namespace that has
+// KIND (what the file calls the family), BANDS and DIM (how wide a token is).
+static int HOP = 0, STEMS = 0, LAYERS = 0; // from the file
+static std::string stem_name(int s) { static const char *const six[] = {"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"}; return STEMS == 6 ? six[s] : "Stem " + std::to_string(s + 1); } // for tests
 constexpr int HID = DIM * 4;
 struct Layer { Weight qkv, gate, out, in, ff; std::vector<float> g1, gateb, g2, inb, ffb, end; // end: Mel-Band models normalize after every layer
     bool all8() const { return qkv.eight && out.eight && in.eight && ff.eight; }
@@ -80,19 +82,20 @@ static void run8(const Layer &L, const Rope &R, std::vector<Work> &w, float *x, 
 }
 
 struct Model {
-    Gguf &file; int depth, band[BANDS], start[BANDS]; float share[BINS]; bool whole = true, deep = false; /* share: one over the number of bands a bin is in */ std::vector<Layer> time, freq; std::vector<float> fin; struct Split { std::vector<float> g, b; Mat w; int n; } split[BANDS];
+    Gguf &file; int band[BANDS], start[BANDS]; float share[BINS]; bool whole = true, deep = false; /* share: one over the number of bands a bin is in */ std::vector<Layer> time, freq; std::vector<float> fin; struct Split { std::vector<float> g, b; Mat w; int n; } split[BANDS];
     explicit Model(Gguf &f) : file(f) {
         auto need = [&](const char *k, uint64_t v) { if (file.kv[std::string(KIND) + k] != v) die(std::string("this program can't run a model with another ") + k); };
-        need("dim", DIM); need("num_bands", BANDS); need("num_stems", STEMS); need("dim_head", DH); need("heads", HEADS); need("stft_n_fft", FFT); need("stft_hop_length", HOP); need("mlp_expansion_factor", 4); need("skip_connection", 0);
-        depth = (int)file.kv[std::string(KIND) + "depth"]; const std::vector<int> run = file.ints("buffer_num_freqs_per_band", BANDS), bin = file.ints("buffer_freq_indices", 0); size_t at = 0; int cover[BINS] = {};
+        need("dim", DIM); need("num_bands", BANDS); need("dim_head", DH); need("heads", HEADS); need("stft_n_fft", FFT); need("mlp_expansion_factor", 4); need("skip_connection", 0);
+        need("time_transformer_depth", 1); need("freq_transformer_depth", 1); need("linear_transformer_depth", 0); need("stft_normalized", 0); need("stereo", 1);
+        const std::vector<int> run = file.ints("buffer_num_freqs_per_band", BANDS), bin = file.ints("buffer_freq_indices", 0); size_t at = 0; int cover[BINS] = {};
         for (int b = 0; b < BANDS; b++) { const std::string p = "band_split." + std::to_string(b); Split &s = split[b]; s.n = (int)file.t[p + ".norm.weight"].d.at(0); band[b] = s.n; if (s.n != run[b] * 4 || at + 2 * run[b] > bin.size()) die("the model's bands don't add up");
             start[b] = bin[at] * 2; for (int i = 0; i < 2 * run[b]; i++) { if (bin[at + i] != bin[at] + i || bin[at + i] >= 2 * BINS) die("the model's bands aren't in one piece"); cover[bin[at + i] / 2] += i & 1; } at += 2 * run[b];
             s.g = file.get(p + ".norm.weight", s.n); s.b = file.get(p + ".linear.bias", DIM); s.w.rows(file.get(p + ".linear.weight", (size_t)DIM * s.n).data(), s.n, DIM, s.n); }
         for (int i = 0; i < BINS; i++) { if (!cover[i]) die("the model's bands leave a gap"); share[i] = 1.f / cover[i]; whole &= cover[i] == 1; }
         deep = file.t.count("mask_est.0.freq.0.mlp.4.weight");
         if (file.bytes("blk.0.time_attn_qkv.weight")) USE8 = true;
-        time = std::vector<Layer>(depth); freq = std::vector<Layer>(depth);
-        for (int i = 0; i < depth; i++) { time[i].load(file, "blk." + std::to_string(i) + ".time"); freq[i].load(file, "blk." + std::to_string(i) + ".freq"); }
+        time = std::vector<Layer>(LAYERS); freq = std::vector<Layer>(LAYERS);
+        for (int i = 0; i < LAYERS; i++) { time[i].load(file, "blk." + std::to_string(i) + ".time"); freq[i].load(file, "blk." + std::to_string(i) + ".freq"); }
         if (file.t.count("final_norm.weight")) fin = file.get("final_norm.weight", DIM);
     }
     void block(int l, float *x, int T, std::vector<Work> &w, const Rope &Rt, const Rope &Rf) {
@@ -106,7 +109,7 @@ struct Model {
         const Rope Rt(T), Rf(BANDS); std::atomic<int> a{0};
         threads([&](int id) { Buf q; for (int b; (b = a++) < BANDS;) { const Split &s = split[b]; float *n = q.get((size_t)T * s.n), *y = w[id].y.get((size_t)T * DIM); for (int t = 0; t < T; t++) norm(in + (size_t)t * FEAT + start[b], s.g.data(), n + (size_t)t * s.n, s.n);
             gemm(s.w, T, n, s.n, y, DIM, w[id].tmp); for (int t = 0; t < T; t++) for (int k = 0; k < DIM; k += 4) st(x + (size_t)(t * BANDS + b) * DIM + k, ld(y + t * DIM + k) + ld(&s.b[k])); } });
-        for (int l = 0; l < depth; l++) block(l, x, T, w, Rt, Rf);
+        for (int l = 0; l < LAYERS; l++) block(l, x, T, w, Rt, Rf);
         a = 0; if (!fin.empty()) threads([&](int) { for (int t; (t = a++) < T;) for (int b = 0; b < BANDS; b++) { float *r = x + (size_t)(t * BANDS + b) * DIM; norm(r, fin.data(), r, DIM); } });
     }
     // one stem's mask, x[T][BANDS][DIM] -> out[T][FEAT]; its weights are read, used and dropped
@@ -142,6 +145,8 @@ static void istft(const float *spec, const float *mask, int T, int n, float *out
 // splits the sample, a part at a time
 static void split(Gguf &file, const Options &o) {
     const bool dump = o.dump, plain = o.plain; const std::string &only = o.only, &calf = o.calf, &to = o.to;
+    auto number = [&](const char *k, int from, int to) { const uint64_t v = file.kv[std::string(KIND) + k]; if (v < (uint64_t)from || v > (uint64_t)to) die(std::string("this program can't run a model with this ") + k); return (int)v; };
+    HOP = number("stft_hop_length", 256, 1024); STEMS = number("num_stems", 1, 8); LAYERS = number("depth", 1, 64);
     static const char kinds[] = "qoif"; static const int sizes[] = {DIM, IN, DIM, HID};
     if (FILE *f = calf.empty() ? nullptr : fopen(calf.c_str(), "rb")) { for (int l = 0; l < 2 * LAYERS; l++) for (int k = 0; k < 4; k++) { auto &a = ACT["blk." + std::to_string(l / 2) + (l & 1 ? ".freq" : ".time") + kinds[k]]; a.resize(sizes[k]); if (fread(a.data(), 4, sizes[k], f) != (size_t)sizes[k]) die("the scale file is too short"); } fclose(f); } else if (!calf.empty() && !CAL) die("can't open " + calf);
     double t0 = now(); WavIn in(o.in.c_str()); if (in.n < 1) die("the sample is empty");
@@ -149,10 +154,10 @@ static void split(Gguf &file, const Options &o) {
     const int real = in.n, n = std::max(real, FFT);
     STAT = !plain; pick(!plain); Model m(file);
     if (!plain) printf("model ready in %.1f s, %s weights, %d threads; %.1f s of audio\n", now() - t0, USE8 ? "8-bit" : "float", NT, real / 44100.), fflush(stdout);
-    std::vector<int> want; for (int s = 0; s < STEMS; s++) if (only.empty() || ("," + only + ",").find("," + (plain ? std::to_string(s) : std::string(stem_name[s])) + ",") != std::string::npos) want.push_back(s);
+    std::vector<int> want; for (int s = 0; s < STEMS; s++) if (only.empty() || ("," + only + ",").find("," + (plain ? std::to_string(s) : stem_name(s)) + ",") != std::string::npos) want.push_back(s);
     if (want.empty()) die("no such stem");
     std::vector<WavOut> out;
-    if (!dump && !CAL) for (int s : want) out.emplace_back(plain ? to.substr(0, to.size() - (to.size() > 4 && to.compare(to.size() - 4, 4, ".wav") == 0 ? 4 : 0)) + (STEMS > 1 ? "_stem_" + std::to_string(s) : "") + ".wav" : to + "/" + stem_name[s] + ".wav", real);
+    if (!dump && !CAL) for (int s : want) out.emplace_back(plain ? to.substr(0, to.size() - (to.size() > 4 && to.compare(to.size() - 4, 4, ".wav") == 0 ? 4 : 0)) + (STEMS > 1 ? "_stem_" + std::to_string(s) : "") + ".wav" : to + "/" + stem_name(s) + ".wav", real);
     std::vector<Work> w(NT); const std::vector<int> at = places(n); std::vector<std::vector<float>> tail(want.size(), std::vector<float>(FADE * 2)); t0 = now();
     for (size_t k = 0; k < at.size(); k++) {
         const int s0 = at[k], len = std::min(CHUNK, n - s0), T = 1 + len / HOP; const bool last = k + 1 == at.size();

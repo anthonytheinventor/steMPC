@@ -392,8 +392,9 @@ static void make8(Gguf &m, const char *path) {
         if (w) { add(n, d, 24, n, c); add(n + ".scale", {d[1]}, 0, n, d[1] * 4); } else add(n, d, i.second.type, n, c * (i.second.type == 1 ? 2 : 4)); }
     auto u4 = [&](uint32_t v) { fwrite(&v, 4, 1, o); }; auto u8 = [&](uint64_t v) { fwrite(&v, 8, 1, o); }; u4(0x46554747); u4(3); u8(e.size()); u8(m.nkv); std::vector<char> h(m.kv1 - m.kv0); if (fseek(m.f, (long)m.kv0, SEEK_SET) || fread(h.data(), 1, h.size(), m.f) != h.size()) die("can't read the model"); fwrite(h.data(), 1, h.size(), o);
     for (auto &x : e) { u8(x.n.size()); fwrite(x.n.data(), 1, x.n.size(), o); u4((uint32_t)x.d.size()); for (auto d : x.d) u8(d); u4(x.type); u8(x.off); }
-    const char zero[32] = {}; auto pad = [&] { const long p = ftell(o) % 32; if (p) fwrite(zero, 1, 32 - p, o); }; pad(); Mat8 q; std::vector<int8_t> b;
-    for (auto &x : e) { if (x.type == 24) { q.reduce(m.get(x.n, x.size).data(), (int)x.d[1], (int)x.d[0], nullptr, b); fwrite(b.data(), 1, b.size(), o); } else if (x.from != x.n) fwrite(q.scale.data(), 4, q.scale.size(), o); else { b = m.raw(x.n, 0); fwrite(b.data(), 1, b.size(), o); } pad(); }
+    const char zero[32] = {}; auto pad = [&] { const long p = ftell(o) % 32; if (p) fwrite(zero, 1, 32 - p, o); }; pad(); Mat8 q; std::vector<int8_t> b; int said = -1;
+    for (auto &x : e) { const int part = (int)(100 * x.off / off); if (part != said) { printf("%3d %%\r", said = part); fflush(stdout); }
+        if (x.type == 24) { q.reduce(m.get(x.n, x.size).data(), (int)x.d[1], (int)x.d[0], nullptr, b); fwrite(b.data(), 1, b.size(), o); } else if (x.from != x.n) fwrite(q.scale.data(), 4, q.scale.size(), o); else { b = m.raw(x.n, 0); fwrite(b.data(), 1, b.size(), o); } pad(); }
     if (ferror(o) || fclose(o)) die("could not write the whole file");
 }
 
@@ -503,15 +504,27 @@ static int CHUNK = 176400; constexpr int FADE = 14336; // a part is 4 or 8 secon
 static std::vector<int> places(int n) { std::vector<int> at{0}; while (at.back() + CHUNK < n) at.push_back(std::min(at.back() + CHUNK - FADE, n - CHUNK)); return at; }
 struct Options { std::string in, to, only, calf; bool dump = false, plain = false; };
 
-namespace sw6 { // BS-RoFormer SW: six stems
-constexpr int LAYERS = 12, DIM = 256, BANDS = 62, STEMS = 6, HOP = 512; constexpr char KIND[] = "bs_roformer.";
-static const char *const stem_name[STEMS] = {"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"};
+// One copy of the network for each family of models and width in use; the number of layers and stems and the hop come from the file.
+#define FAMILY(name, kind, bands, dim) namespace name { constexpr char KIND[] = kind; constexpr int BANDS = bands, DIM = dim;
+FAMILY(bs256, "bs_roformer.", 62, 256) // BS-RoFormer SW and Vocals
 #include "model.h"
 }
-namespace kim { // Mel-Band Kim and models of its shape, such as Karaoke by Gabox: one stem. Their bands overlap; what they say about the same frequency is averaged.
-constexpr int LAYERS = 6, DIM = 384, BANDS = 60, STEMS = 1, HOP = 441; constexpr char KIND[] = "mel_band_roformer.";
-static const char *const stem_name[STEMS] = {"Vocals"};
+FAMILY(bs384, "bs_roformer.", 62, 384) // De-Reverb, Male-Female, ViperX 1053
 #include "model.h"
+}
+FAMILY(bs512, "bs_roformer.", 62, 512) // BS Vocals
+#include "model.h"
+}
+// The bands of these overlap; what they say about the same frequency is averaged.
+FAMILY(mel256, "mel_band_roformer.", 60, 256) // De-Reverb-Echo
+#include "model.h"
+}
+FAMILY(mel384, "mel_band_roformer.", 60, 384) // Mel-Band Kim, Karaoke, Denoise, Crowd
+#include "model.h"
+}
+static void run(Gguf &file, const Options &o) {
+#define TRY(name) if (file.kv.count(std::string(name::KIND) + "dim") && file.kv[std::string(name::KIND) + "dim"] == name::DIM) return name::split(file, o)
+    TRY(bs256); TRY(bs384); TRY(bs512); TRY(mel256); TRY(mel384); die("this program can't run a model of this kind");
 }
 
 int main(int c, char **v) {
@@ -532,6 +545,6 @@ int main(int c, char **v) {
     if (NT < 1 || NT > 64) die("needs 1 to 64 threads");
     guard();
     Gguf file(v[1]);
-    if (file.kv.count("mel_band_roformer.dim")) kim::split(file, o); else sw6::split(file, o);
+    run(file, o);
     return 0;
 }

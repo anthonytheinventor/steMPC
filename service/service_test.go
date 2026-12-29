@@ -338,16 +338,16 @@ func TestDownload(t *testing.T) {
 	d := t.TempDir()
 	src := filepath.Join(d, "src")
 	os.WriteFile(src, body, 0644)
-	sum, _ := fileSHA(src)
+	sum, _ := fileSHA(src, func(int64) {})
 	m := model{ID: "m", URL: srv.URL, SHA256: sum, Size: int64(len(body))}
-	if err := m.download(context.Background(), d, func(int64) {}); err != nil || !m.installed(d) {
+	if err := m.download(context.Background(), d, func(step, float64) {}); err != nil || !m.installed(d) {
 		t.Fatal(err)
 	}
-	if got, _ := fileSHA(m.path(d)); got != sum {
+	if got, _ := fileSHA(m.path(d), func(int64) {}); got != sum {
 		t.Fatal("wrong content")
 	}
 	m.ID, m.SHA256 = "bad", "00"
-	if err := m.download(context.Background(), d, func(int64) {}); err == nil || m.installed(d) {
+	if err := m.download(context.Background(), d, func(step, float64) {}); err == nil || m.installed(d) {
 		t.Fatal("a wrong checksum was accepted")
 	}
 	if _, err := os.Stat(m.path(d) + ".part"); err == nil {
@@ -688,7 +688,7 @@ func TestAudition(t *testing.T) {
 }
 
 func TestPace(t *testing.T) {
-	p := &pace{n: 4, first: usualChunk}
+	p := &pace{n: 4, first: 7 * time.Second}
 	last := 0.0
 	for ms := 0; ms <= 40000; ms += 250 { // 10 s a chunk
 		at := time.Duration(ms) * time.Millisecond
