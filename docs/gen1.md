@@ -7,7 +7,8 @@ The 32-bit MPCs have an engine of their own, `engine-gen1/`. `./build-gen1.sh` b
   The [plain build](#against-the-plain-build) took 245 s for a chunk.
   Mel-Band Kim takes 33.6 s for a 4-second chunk, against 211 s with the plain build. Karaoke by Gabox has the same shape but hears 8 seconds at a time,
   closer to the 11 it was made for: 72 s for a chunk, and 145 s for a 15-second sample against 134 s in 4-second chunks (engine started by hand).
-  The other models haven't been timed. Going by their number of operations, a 4-second chunk should take 25 to 60 s, and about 115 s with BS Vocals.
+  ViperX 1053 takes 224 s in the plugin for a 15-second sample. The other seven models haven't been timed. Going by their number of operations, a 4-second
+  chunk should take 25 to 60 s, and about 115 s with BS Vocals.
 - **Memory.** 90 MB at most with BS-RoFormer SW, 140 MB with Mel-Band Kim and 225 MB with Karaoke by Gabox; the others need 85 to 190 MB (measured on a PC). It stays the same however long the sample is: the engine reads and writes the audio as it goes.
 - **Models.** All the models that are offered on Gen2. After a download the service has the engine turn it into 8-bit weights, about half the size (350 MB
   becomes 180 MB, 457 MB becomes 233 MB). Checking and converting a 457 MB download takes about 1 min 30 s on an MPC One+; `service/gen1.go` has the list. They are models of their own, such as "Mel-Band Kim 8-bit", with their own files and stem names. Gen2 MPCs keep the full models, also when they share a card.
