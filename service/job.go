@@ -240,7 +240,7 @@ func runEngine(ctx context.Context, dir, file, in, out string, n int, progress f
 	go func() { done <- c.Wait() }()
 	start := time.Now()
 	pace := &pace{n: n}
-	tick := time.NewTicker(250 * time.Millisecond)
+	tick := time.NewTicker(progressEvery)
 	defer tick.Stop()
 	for {
 		select {

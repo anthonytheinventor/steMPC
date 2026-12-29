@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <map>
 #include <mutex>
 #include <string>
@@ -188,35 +189,37 @@ static inline void narrow(const i4 *a, int8_t *q) { // 16 whole numbers to bytes
     _mm_storeu_si128((__m128i *)q, _mm_packs_epi16(_mm_packs_epi32((__m128i)a[0], (__m128i)a[1]), _mm_packs_epi32((__m128i)a[2], (__m128i)a[3])));
 #endif
 }
-static float quant(const float *x, const float *pre, int k, int8_t *q, float top = 127) { // one scale per input vector; k a multiple of 16
-    f4 m[4]; for (auto &v : m) v = all(1e-9f);
-    if (pre) for (int j = 0; j < k; j += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + j + l * 4) * ld(pre + j + l * 4)));
-    else for (int j = 0; j < k; j += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + j + l * 4)));
-    const f4 u = vmax(vmax(m[0], m[1]), vmax(m[2], m[3])); const float t = std::max(std::max(u[0], u[1]), std::max(u[2], u[3])), s = top / t; i4 n[4];
-    if (pre) for (int j = 0; j < k; j += 16) { for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * ld(pre + j + l * 4) * s); narrow(n, q + j); }
-    else for (int j = 0; j < k; j += 16) { for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * s); narrow(n, q + j); }
-    return t / top;
+static inline float top4(const f4 *m) { const f4 u = vmax(vmax(m[0], m[1]), vmax(m[2], m[3])); return std::max(std::max(u[0], u[1]), std::max(u[2], u[3])); }
+static float to8(const float *x, int k, int8_t *q, float t, float top = 127) { // t: the largest there is in x; k a multiple of 16
+    const float s = top / t; i4 n[4]; for (int j = 0; j < k; j += 16) { for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * s); narrow(n, q + j); } return t / top;
 }
-// How many inputs go through a matrix at a time, for matrices 256, 512 and 1024 wide; how many go through the feed-forward part together; how many queries go through attention. All even.
-struct Sizes { int k256, k512, k1024, ff, att; };
+static float quant(const float *x, const float *pre, int k, int8_t *q) { // one scale per input vector; k a multiple of 16
+    f4 m[4]; for (auto &v : m) v = all(1e-9f);
+    if (!pre) { for (int j = 0; j < k; j += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + j + l * 4))); return to8(x, k, q, top4(m)); }
+    for (int j = 0; j < k; j += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + j + l * 4) * ld(pre + j + l * 4)));
+    const float t = top4(m), s = 127 / t; i4 n[4]; for (int j = 0; j < k; j += 16) { for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * ld(pre + j + l * 4) * s); narrow(n, q + j); } return t / 127;
+}
 #if defined(__arm__)
-static Sizes SZ = {32, 16, 16, 16, 16}; // measured on the One+; the choice matters little (1 %)
+constexpr int ROWS = 32, FEW = 16; // how many inputs go through a matrix 256 wide, and through the wider ones, at a time. Even.
 #else
-static Sizes SZ = {64, 64, 64, 64, 16};
+constexpr int ROWS = 64, FEW = 64;
 #endif
 constexpr int BIG = 64;
-// D[n][i] = A[i][k] * X[n][k].  While a panel of weights is in use, the kernel fetches the next one, so that no multiply waits for memory.
-// Results gather in one small block, 16 to a row, and leave a whole cache line at a time: the output rows lie so far apart that they would throw each other out of the cache.
-template <Kern KERN> static void gemm8k(const Mat8 &A, int N, const float *X, size_t xs, float *D, size_t ds, Buf &tmp) {
-    const int NB = A.K <= 256 ? SZ.k256 : A.K <= 512 ? SZ.k512 : SZ.k1024, K = A.K, k32 = K / 32, lines = K / 16;
-    int8_t *q = (int8_t *)tmp.get((size_t)(NB + 2) * K / 4 + 16); float sc[BIG + 2]; alignas(64) float O[BIG + 2][16]; alignas(16) int32_t o[8]; const float *pre = A.pre.empty() ? nullptr : A.pre.data();
+// D[n][i - from] = A[i][k] * X[n][k] for the outputs from..to and nb inputs, already in bytes; an odd one is followed by a row of zeros.
+// While a panel of weights is in use the next one is fetched, so that no multiply waits for memory.
+template <int V> static void mul8(const Mat8 &A, int from, int to, int nb, const int8_t *q, const float *sc, float *D, size_t ds) {
+    const int K = A.K, lines = K / 16, each = (lines * 2 + nb - 1) / nb; alignas(16) float none[4];
+    for (int i = from; i < to; i += 4) { const int8_t *a = A.p() + (size_t)i * K, *next = a + (size_t)4 * K; const float *ws = &A.scale[i]; float *d = D + (i - from); int line = 0;
+        for (int j = 0; j < nb; j += 2, d += 2 * ds) { for (const int e = std::min(line + each, lines); line < e; line++) __builtin_prefetch(next + line * 64);
+            kern<V>(K, a, q + (size_t)j * K, q + (size_t)(j + 1) * K, ws, sc + j, d, j + 1 < nb ? d + ds : none); } }
+}
+// the same for float inputs and any number of them. Results gather in one small block, 16 to a row, and leave a whole cache line at a time: the output rows lie so far apart that they would throw each other out of the cache.
+template <int V> static void gemm8k(const Mat8 &A, int N, const float *X, size_t xs, float *D, size_t ds, Buf &tmp) {
+    const int NB = A.K <= 256 ? ROWS : FEW, K = A.K; int8_t *q = (int8_t *)tmp.get((size_t)(NB + 2) * K / 4 + 16); float sc[BIG + 2]; alignas(64) float O[BIG][16]; const float *pre = A.pre.empty() ? nullptr : A.pre.data();
     for (int n0 = 0; n0 < N; n0 += NB) { const int nb = std::min(NB, N - n0);
         for (int j = 0; j < nb; j++) sc[j] = quant(X + (n0 + j) * xs, pre, K, q + (size_t)j * K);
         if (nb & 1) { memset(q + (size_t)nb * K, 0, K); sc[nb] = 0; }
-        for (int i = 0; i < A.M; i += 4) { const int8_t *a = A.p() + (size_t)i * K, *next = i + 4 < A.M ? a + (size_t)4 * K : A.p(); const f4 ws = ld(&A.scale[i]); const int at = i & 15; int line = 0;
-            for (int j = 0; j < nb; j += 2) { KERN(k32, a, q + (size_t)j * K, q + (size_t)(j + 1) * K, o, next + line * 64); line += k32; if (line >= lines) line = 0;
-                st(O[j] + at, __builtin_convertvector(*(const i4 *)o, f4) * (ws * sc[j])); st(O[j + 1] + at, __builtin_convertvector(*(const i4 *)(o + 4), f4) * (ws * sc[j + 1])); }
-            if (at == 12 || i + 4 == A.M) for (int j = 0; j < nb; j++) { float *d = D + (n0 + j) * ds + (i - at); for (int l = 0; l <= at; l += 4) st(d + l, ld(O[j] + l)); } } }
+        for (int i = 0; i < A.M; i += 16) { const int to = std::min(A.M, i + 16); mul8<V>(A, i, to, nb, q, sc, O[0], 16); for (int j = 0; j < nb; j++) memcpy(D + (n0 + j) * ds + i, O[j], (size_t)(to - i) * 4); } }
 }
 
 // ---------------------------------------------------------------- attention in whole numbers
@@ -272,21 +275,20 @@ static int softmax8(int32_t *o, const int32_t *ks, int32_t c, int n, int8_t *q) 
 #endif
     return sum;
 }
-// Queries and keys as bytes and values as floats, head by head without gaps: 6 KB of floats a row would push each other out of the cache before the attention gets to them.
-struct Att8 { Buf q, k, v, kt, vb, vt, a, s, ks, qd; std::vector<float> qs, kv, vm; int S = 0;
-    void open(int heads, int len) { S = len; const size_t n = (size_t)heads * (S + 1); q.get(n * 64 / 4 + 4); k.get(n * 64 / 4 + 4); v.get(n * 64); qs.resize(n); kv.resize(n); vm.assign((size_t)heads * 64, 1e-9f); }
-    void put(int h, int s, const float *qi, const float *ki, const float *vi) { // row s of head h
-        const size_t at = (size_t)h * (S + 1) + s; qs[at] = quant(qi, nullptr, 64, (int8_t *)q.p + at * 64); kv[at] = quant(ki, nullptr, 64, (int8_t *)k.p + at * 64, 64); // keys: +-64, so that four products fit 16 bits
-        float *o = v.p + at * 64, *m = &vm[(size_t)h * 64]; for (int j = 0; j < 64; j += 4) { const f4 x = ld(vi + j); st(o + j, x); st(m + j, vmax(ld(m + j), vabs(x))); } }
+// Queries and keys as bytes and values as floats, one head: that much stays in the cache.
+struct Att8 { Buf q, k, v, kt, vb, vt, a, s, ks, qd; std::vector<float> qs, kv; float vm[64]; int S = 0;
+    void open(int len) { S = len; const size_t n = S + 1; q.get(n * 64 / 4 + 4); k.get(n * 64 / 4 + 4); v.get(n * 64); qs.resize(n); kv.resize(n); for (float &x : vm) x = 1e-9f; }
+    int8_t *Q(int s) { return (int8_t *)q.p + (size_t)s * 64; } int8_t *K(int s) { return (int8_t *)k.p + (size_t)s * 64; }
+    void largest(int s, int c) { for (int j = 0; j < 64; j += 16) { f4 m[4]; for (int l = 0; l < 4; l++) m[l] = ld(vm + j + l * 4); const float *x = v.p + (size_t)s * 64 + j; for (int i = 0; i < c; i++, x += 64) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(x + l * 4))); for (int l = 0; l < 4; l++) st(vm + j + l * 4, m[l]); } } // of values s to s + c
 };
-// head h -> o: S vectors of 64, os apart
-template <Kern KERN> static void attention8k(Att8 &w, int h, float *o, size_t os) {
-    const int S = w.S, P = (S + 31) / 32 * 32; constexpr int D = 64; const int QB = SZ.att; const size_t at0 = (size_t)h * (S + 1); int8_t *Q = (int8_t *)w.q.p + at0 * D, *K = (int8_t *)w.kt.get((size_t)P * D / 4), *V = (int8_t *)w.vb.get((size_t)P * D / 4); const int8_t *k = (const int8_t *)w.k.p + at0 * D; const float *v = w.v.p + at0 * D, *qs = &w.qs[at0], *kv = &w.kv[at0]; int8_t *VT = (int8_t *)w.vt.get((size_t)P * D / 4), *A = (int8_t *)w.a.get((size_t)(QB + 1) * P / 4 + 4), *QD = (int8_t *)w.qd.get((size_t)(QB + 1) * D + 4); int32_t *sc = (int32_t *)w.s.get((size_t)(QB + 1) * P), *ks = (int32_t *)w.ks.get(P);
+// -> o: S vectors of 64, os apart, each times its gate (gs apart)
+template <int KV> static void attention8k(Att8 &w, float *o, size_t os, const float *gate, size_t gs) {
+    const int S = w.S, P = (S + 31) / 32 * 32; constexpr int D = 64; constexpr int QB = 16; int8_t *Q = w.Q(0), *K = (int8_t *)w.kt.get((size_t)P * D / 4), *V = (int8_t *)w.vb.get((size_t)P * D / 4); const int8_t *k = w.K(0); const float *v = w.v.p, *qs = w.qs.data(), *kv = w.kv.data(); int8_t *VT = (int8_t *)w.vt.get((size_t)P * D / 4), *A = (int8_t *)w.a.get((size_t)(QB + 1) * P / 4 + 4), *QD = (int8_t *)w.qd.get((size_t)(QB + 1) * D + 4); int32_t *sc = (int32_t *)w.s.get((size_t)(QB + 1) * P), *ks = (int32_t *)w.ks.get(P);
     float kt = 1e-9f; for (int s = 0; s < S; s++) kt = std::max(kt, kv[s]);
     for (int s = 0; s < P; s += 8) { if (s + 8 <= S) turn_keys(k + (size_t)s * D, K + (size_t)s * D); else { alignas(16) int8_t t[8 * D] = {}; if (s < S) memcpy(t, k + (size_t)s * D, (size_t)(S - s) * D); turn_keys(t, K + (size_t)s * D); } }
     for (int s = 0; s < P; s++) ks[s] = s < S ? (int32_t)std::min(2147483520.f, kv[s] / kt * 2147483648.f) : 0;
     if (S & 1) memset(Q + (size_t)S * D, 0, D);
-    alignas(16) float vm[D], vi[D]; memcpy(vm, &w.vm[(size_t)h * D], sizeof vm); // values: one scale per output, +-64
+    alignas(16) float vm[D], vi[D]; memcpy(vm, w.vm, sizeof vm); // values: one scale per output, +-64
     for (int j = 0; j < D; j++) { vi[j] = 64 / vm[j]; vm[j] /= 64; }
     for (int s = 0; s < S; s++) { const float *x = v + (size_t)s * D; for (int j = 0; j < D; j += 16) { i4 n[4]; for (int l = 0; l < 4; l++) n[l] = nearest(ld(x + j + l * 4) * ld(vi + j + l * 4)); narrow(n, V + (size_t)s * D + j); } }
     memset(V + (size_t)S * D, 0, (size_t)(P - S) * D);
@@ -306,23 +308,21 @@ template <Kern KERN> static void attention8k(Att8 &w, int h, float *o, size_t os
         for (int r = 0; r < 8; r++) for (int e = 0; e < 8; e++) (r < 4 ? d0 : d1)[slot(r % 4, s + e)] = x[e * D + r];
 #endif
     }
-    alignas(16) int32_t u[8];
     for (int b = 0; b < S; b += QB) { const int c = std::min(QB, S - b); float n[BIG + 1];
         for (int j = 0; j < c + (c & 1); j++) repeat_pairs(Q + (size_t)(b + j) * D, QD + (size_t)j * 4 * D);
-        for (int s = 0; s < P; s += 8) for (int j = 0; j < c; j += 2) { int32_t *x = sc + (size_t)j * P + s; score8(K + (size_t)s * D, QD + (size_t)j * 4 * D, QD + (size_t)(j + 1) * 4 * D, x, x + P, K + (size_t)(s + 8 < P ? s + 8 : 0) * D); }
+        for (int s = 0; s < P; s += 8) for (int j = 0; j < c; j += 2) { int32_t *x = sc + (size_t)j * P + s; score8(K + (size_t)s * D, QD + (size_t)j * 4 * D, QD + (size_t)(j + 1) * 4 * D, x, x + P); }
         for (int j = 0; j < c; j++) { int32_t *x = sc + (size_t)j * P; for (int s = S; s < P; s++) x[s] = 0; const int32_t f = (int32_t)std::min(2147483520.f, kt * qs[b + j] * (1.44269504f / 8) * 2147483648.f);
             // the empty places at the end get the lowest score there is, not 0
             int32_t keep[32]; for (int s = S; s < P; s++) keep[s - S] = ks[s], ks[s] = 2147483520, x[s] = -520192; int sum = softmax8(x, ks, f, P, A + (size_t)j * P); for (int s = S; s < P; s++) { ks[s] = keep[s - S]; sum -= A[(size_t)j * P + s]; A[(size_t)j * P + s] = 0; } n[j] = 1.f / sum; }
         if (c & 1) memset(A + (size_t)c * P, 0, P);
-        alignas(64) float O[BIG + 2][16]; n[c] = 0;
-        for (int d = 0; d < D; d += 4) { const f4 z = ld(vm + d); const int at = d & 15; const int8_t *a = VT + (size_t)d * P, *next = d + 4 < D ? a + (size_t)4 * P : VT; int line = 0;
-            for (int j = 0; j < c; j += 2) { KERN(P / 32, a, A + (size_t)j * P, A + (size_t)(j + 1) * P, u, next + line * 64); line += P / 32; if (line >= P / 16) line = 0;
-                st(O[j] + at, __builtin_convertvector(*(const i4 *)u, f4) * (z * n[j])); st(O[j + 1] + at, __builtin_convertvector(*(const i4 *)(u + 4), f4) * (z * n[j + 1])); }
-            if (at == 12) for (int j = 0; j < c; j++) for (int l = 0; l < 16; l += 4) st(o + (size_t)(b + j) * os + d - 12 + l, ld(O[j] + l)); } }
+        alignas(64) float O[QB + 1][16]; n[c] = 0;
+        for (int d = 0; d < D; d += 4) { const int at = d & 15; const int8_t *a = VT + (size_t)d * P;
+            for (int j = 0; j < c; j += 2) kern<KV>(P, a, A + (size_t)j * P, A + (size_t)(j + 1) * P, vm + d, n + j, O[j] + at, O[j + 1] + at);
+            if (at == 12) for (int j = 0; j < c; j++) { const float g = gate[(size_t)(b + j) * gs]; for (int l = 0; l < 16; l += 4) st(o + (size_t)(b + j) * os + d - 12 + l, ld(O[j] + l) * g); } } }
 }
-static struct { const char *name; Kern f; decltype(&gemm8k<kern_plain>) gemm; decltype(&attention8k<kern_plain>) att; } kerns[] = { {"plain", kern_plain, gemm8k<kern_plain>, attention8k<kern_plain>},
+static struct { const char *name; decltype(&mul8<0>) mul; decltype(&gemm8k<0>) gemm; decltype(&attention8k<0>) att; } kerns[] = { {"rows", mul8<0>, gemm8k<0>, attention8k<0>},
 #if defined(__arm__)
-    {"ahead", kern_ahead, gemm8k<kern_ahead>, attention8k<kern_ahead>}, {"woven", kern_woven, gemm8k<kern_woven>, attention8k<kern_woven>},
+    {"woven", mul8<1>, gemm8k<1>, attention8k<1>},
 #endif
 };
 static auto *US = &kerns[0]; // the kernel in use; pick() times them and keeps the fastest
@@ -336,12 +336,12 @@ static void softmax(float *r, int n, float scale) {
     sum = 1 / (sum + hsum(s)); for (i = 0; i + 4 <= n; i += 4) st(r + i, ld(r + i) * sum); for (; i < n; i++) r[i] *= sum;
 }
 // Several vectors go through each curve side by side: every step waits 8 cycles for the one before, and the others fill that time.
-static void gelu(float *y, int n) { // x * (1/2 + a polynomial in x held to +-3.6), at most 4e-4 off; n a multiple of 16
+static void gelu(float *y, const float *b, float *o, int n, f4 *top) { // o = x * (1/2 + a polynomial in x held to +-3.6), at most 4e-4 off, for x = y + b; n a multiple of 16; top: the largest so far
     for (int i = 0; i < n; i += 16) { f4 x[4], c[4], s[4], p[4];
-        for (int j = 0; j < 4; j++) { x[j] = ld(y + i + j * 4); c[j] = vmin(vmax(x[j], all(-3.6f)), all(3.6f)); s[j] = c[j] * c[j]; }
+        for (int j = 0; j < 4; j++) { x[j] = ld(y + i + j * 4) + ld(b + i + j * 4); c[j] = vmin(vmax(x[j], all(-3.6f)), all(3.6f)); s[j] = c[j] * c[j]; }
         for (int j = 0; j < 4; j++) p[j] = all(2.9006223e-05f) + s[j] * -5.4748575e-07f; for (int j = 0; j < 4; j++) p[j] = all(-6.46149739e-04f) + s[j] * p[j]; for (int j = 0; j < 4; j++) p[j] = all(8.02192007e-03f) + s[j] * p[j];
         for (int j = 0; j < 4; j++) p[j] = all(-6.30356024e-02f) + s[j] * p[j]; for (int j = 0; j < 4; j++) p[j] = all(.396840864f) + s[j] * p[j]; for (int j = 0; j < 4; j++) p[j] = all(.5f) + c[j] * p[j];
-        for (int j = 0; j < 4; j++) st(y + i + j * 4, x[j] * p[j]); }
+        for (int j = 0; j < 4; j++) { p[j] = x[j] * p[j]; st(o + i + j * 4, p[j]); top[j] = vmax(top[j], vabs(p[j])); } }
 }
 static void tanhs(float *y, const float *b, int n) { // tanh(y + b), at most 1e-4 off; n a multiple of 16
     for (int i = 0; i < n; i += 16) { f4 x[4], s[4], p[4], q[4];
@@ -349,9 +349,11 @@ static void tanhs(float *y, const float *b, int n) { // tanh(y + b), at most 1e-
         for (int j = 0; j < 4; j++) p[j] = all(378.f) + s[j]; for (int j = 0; j < 4; j++) q[j] = all(3150.f) + s[j] * 28.f; for (int j = 0; j < 4; j++) p[j] = all(17325.f) + s[j] * p[j]; for (int j = 0; j < 4; j++) q[j] = all(62370.f) + s[j] * q[j];
         for (int j = 0; j < 4; j++) p[j] = all(135135.f) + s[j] * p[j]; for (int j = 0; j < 4; j++) q[j] = vrecip(all(135135.f) + s[j] * q[j]); for (int j = 0; j < 4; j++) st(y + i + j * 4, x[j] * p[j] * q[j]); }
 }
-static void norm(const float *x, const float *g, float *y, int n) { // n a multiple of 4
+static float norm(const float *x, const float *g, float *y, int n) { // n a multiple of 4; the largest result
     f4 s[4] = {all(0), all(0), all(0), all(0)}; int i = 0; for (; i + 16 <= n; i += 16) for (int j = 0; j < 4; j++) { const f4 v = ld(x + i + j * 4); s[j] += v * v; } for (; i < n; i += 4) { const f4 v = ld(x + i); s[0] += v * v; }
-    const f4 q = all(1 / sqrtf(hsum((s[0] + s[1]) + (s[2] + s[3])) / n + 1e-12f)); for (i = 0; i < n; i += 4) st(y + i, ld(x + i) * q * ld(g + i));
+    const f4 q = all(1 / sqrtf(hsum((s[0] + s[1]) + (s[2] + s[3])) / n + 1e-12f)); f4 m[4] = {all(1e-9f), all(1e-9f), all(1e-9f), all(1e-9f)};
+    for (i = 0; i + 16 <= n; i += 16) for (int j = 0; j < 4; j++) { const f4 v = ld(x + i + j * 4) * q * ld(g + i + j * 4); st(y + i + j * 4, v); m[j] = vmax(m[j], vabs(v)); } for (; i < n; i += 4) { const f4 v = ld(x + i) * q * ld(g + i); st(y + i, v); m[0] = vmax(m[0], vabs(v)); }
+    return top4(m);
 }
 
 // ---------------------------------------------------------------- the model file
@@ -397,8 +399,8 @@ static void make8(Gguf &m, const char *path) {
 // ---------------------------------------------------------------- the model
 constexpr int DIM = 256, HID = 1024, HEADS = 8, DH = 64, IN = HEADS * DH, BANDS = 62, STEMS = 6, FFT = 2048, HOP = 512, BINS = FFT / 2 + 1, FEAT = BINS * 4;
 static const char *const stem_name[STEMS] = {"Bass", "Drums", "Other", "Vocals", "Guitar", "Piano"};
-static bool USE8 = false; static int NT = 4; static std::string PART = "qoifabt"; // which weights are 8-bit with -8
-static bool TUNE = false;
+static bool USE8 = false; static int NT = 4; static std::string PART = "qoifab"; // which weights are 8-bit with -8
+static bool STAT = false; // time the parts
 static bool e8(char c) { return USE8 && PART.find(c) != std::string::npos; }
 
 struct Weight { // a weight matrix, in the form in use
@@ -411,6 +413,7 @@ struct Weight { // a weight matrix, in the form in use
 };
 static bool CAL = false; static std::map<std::string, std::vector<float>> ACT; // the largest value seen at each input of each matrix
 struct Layer { Weight qkv, gate, out, in, ff; std::vector<float> g1, gateb, g2, inb, ffb;
+    bool all8() const { return qkv.eight && out.eight && in.eight && ff.eight; }
     void load(Gguf &m, const std::string &p) {
         auto act = [&](const char *n) -> const float * { auto i = ACT.find(p + n); return CAL || i == ACT.end() ? nullptr : i->second.data(); };
         g1 = m.get(p + "_attn_norm.weight", DIM); g2 = m.get(p + "_ff_norm.weight", DIM); gateb = m.get(p + "_attn_gate.bias", HEADS); inb = m.get(p + "_ff_in.bias", HID); ffb = m.get(p + "_ff_out.bias", DIM);
@@ -420,42 +423,74 @@ struct Layer { Weight qkv, gate, out, in, ff; std::vector<float> g1, gateb, g2, 
 };
 enum { P_NORM, P_QKV, P_ATT, P_OUT, P_IN, P_GELU, P_FF, P_N }; static const char *const part_name[] = {"norm, gates, turning", "weights: qkv", "attention", "weights: out", "weights: ff in", "gelu", "weights: ff out"}; static double spent[P_N];
 static double cpu() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
-struct Part { double t = cpu(), *d; explicit Part(double *p) : d(p) {} void to(int p) { const double n = cpu(); d[p] += n - t; t = n; } };
+struct Part { double t = STAT ? cpu() : 0, *d; explicit Part(double *p) : d(p) {} void to(int p) { if (!STAT) return; const double n = cpu(); d[p] += n - t; t = n; } };
 struct Rope { std::vector<float> c, s; explicit Rope(int S) : c(S * DH / 2), s(S * DH / 2) { for (int t = 0; t < S; t++) for (int i = 0; i < DH / 2; i++) { const double a = t * pow(10000., -2. * i / DH); c[t * DH / 2 + i] = (float)cos(a); s[t * DH / 2 + i] = (float)sin(a); } } };
-struct Work { Buf x, n, qkv, gate, o, y, h, s, tmp; Mat K, V; Att8 a8; double part[P_N] = {}; };
+struct Work { Buf x, n, qkv, gate, o, y, h, s, tmp, tile; Mat K, V; Att8 a8; double part[P_N] = {}; };
+static void turn(float *r, const float *co, const float *si) { // the rotary position of one vector of 64
+    for (int k = 0; k < DH; k += 8) { const f4 p = ld(r + k), q = ld(r + k + 4), a = __builtin_shufflevector(p, q, 0, 2, 4, 6), b = __builtin_shufflevector(p, q, 1, 3, 5, 7), C = ld(co + k / 2), D = ld(si + k / 2), u = a * C - b * D, v = b * C + a * D;
+        st(r + k, __builtin_shufflevector(u, v, 0, 4, 1, 5)); st(r + k + 4, __builtin_shufflevector(u, v, 2, 6, 3, 7)); }
+}
 
-// x: G sequences of S tokens, changed in place
-static void layer(const Layer &L, const Rope &R, Work &w, int G, int S) {
-    // Every step works on a few rows that stay in the cache, not on the whole layer: that would be some 4 MB for each core, and the four share 1 MB.
-    const int N = G * S; const bool a8 = e8('t'); float *x = w.x.p, *n = w.n.get((size_t)BIG * DIM), *qkv = w.qkv.get((size_t)(a8 ? BIG : N) * 3 * IN), *gt = w.gate.get(N * HEADS), *o = w.o.get((size_t)N * IN), *y = w.y.get((size_t)BIG * DIM);
-    Part P(w.part); if (a8) w.a8.open(G * HEADS, S);
-    for (int a = 0; a < N; a += SZ.k256) { const int c = std::min(SZ.k256, N - a); float *qb = a8 ? qkv : qkv + (size_t)a * 3 * IN, *gb = gt + (size_t)a * HEADS;
+// one sequence of S tokens with float attention, x changed in place; its matrices may be in either form
+static void layer(const Layer &L, const Rope &R, Work &w, int S) {
+    float *x = w.x.p, *n = w.n.get((size_t)BIG * DIM), *qkv = w.qkv.get((size_t)S * 3 * IN), *gt = w.gate.get(S * HEADS), *o = w.o.get((size_t)S * IN), *y = w.y.get((size_t)BIG * DIM); Part P(w.part);
+    for (int a = 0; a < S; a += ROWS) { const int c = std::min(ROWS, S - a); float *qb = qkv + (size_t)a * 3 * IN, *gb = gt + (size_t)a * HEADS;
         for (int i = 0; i < c; i++) norm(x + (size_t)(a + i) * DIM, L.g1.data(), n + i * DIM, DIM);
         P.to(P_NORM); L.qkv.mul(c, n, DIM, qb, 3 * IN, w.tmp); P.to(P_QKV); L.gate.mul(c, n, DIM, gb, HEADS, w.tmp);
-        for (int i = 0; i < c; i++) { const int t = (a + i) % S, g = (a + i) / S; const float *co = &R.c[t * DH / 2], *si = &R.s[t * DH / 2]; float *row = qb + (size_t)i * 3 * IN;
-            for (int h = 0; h < 2 * HEADS; h++) { float *r = row + h * DH;
-                for (int k = 0; k < DH; k += 8) { const f4 p = ld(r + k), q = ld(r + k + 4), a = __builtin_shufflevector(p, q, 0, 2, 4, 6), b = __builtin_shufflevector(p, q, 1, 3, 5, 7), C = ld(co + k / 2), D = ld(si + k / 2), u = a * C - b * D, v = b * C + a * D;
-                    st(r + k, __builtin_shufflevector(u, v, 0, 4, 1, 5)); st(r + k + 4, __builtin_shufflevector(u, v, 2, 6, 3, 7)); } }
-            for (int h = 0; h < HEADS; h += 4) st(gb + i * HEADS + h, vsigmoid(ld(gb + i * HEADS + h) + ld(&L.gateb[h])));
-            if (a8) for (int h = 0; h < HEADS; h++) w.a8.put(g * HEADS + h, t, row + h * DH, row + IN + h * DH, row + 2 * IN + h * DH); } }
-    P.to(P_NORM); constexpr int QB = 32; float *sc = a8 ? nullptr : w.s.get((size_t)QB * S);
-    for (int g = 0; g < G; g++) for (int h = 0; h < HEADS; h++) {
-        if (a8) { US->att(w.a8, g * HEADS + h, o + (size_t)g * S * IN + h * DH, IN); continue; }
-        const float *q = qkv + (size_t)g * S * 3 * IN + h * DH; w.K.rows(q + IN, 3 * IN, S, DH, 12, 384); w.V.cols8(q + 2 * IN, 3 * IN, DH, S, 384);
+        for (int i = 0; i < c; i++) { for (int h = 0; h < 2 * HEADS; h++) turn(qb + (size_t)i * 3 * IN + h * DH, &R.c[(a + i) * DH / 2], &R.s[(a + i) * DH / 2]);
+            for (int h = 0; h < HEADS; h += 4) st(gb + i * HEADS + h, vsigmoid(ld(gb + i * HEADS + h) + ld(&L.gateb[h]))); } }
+    P.to(P_NORM); constexpr int QB = 32; float *sc = w.s.get((size_t)QB * S);
+    for (int h = 0; h < HEADS; h++) { const float *q = qkv + h * DH; w.K.rows(q + IN, 3 * IN, S, DH, 12, 384); w.V.cols8(q + 2 * IN, 3 * IN, DH, S, 384);
         for (int t = 0; t < S; t += QB) { const int c = std::min(QB, S - t);
             gemm(w.K, c, q + (size_t)t * 3 * IN, 3 * IN, sc, S, w.tmp); for (int i = 0; i < c; i++) softmax(sc + (size_t)i * S, S, 1.f / 8);
-            gemm(w.V, c, sc, S, o + (size_t)(g * S + t) * IN + h * DH, IN, w.tmp); } }
+            gemm(w.V, c, sc, S, o + (size_t)t * IN + h * DH, IN, w.tmp); } }
     P.to(P_ATT);
-    for (int a = 0; a < N; a += SZ.k512) { const int c = std::min(SZ.k512, N - a); float *ob = o + (size_t)a * IN, *xb = x + (size_t)a * DIM;
+    for (int a = 0; a < S; a += FEW) { const int c = std::min(FEW, S - a); float *ob = o + (size_t)a * IN, *xb = x + (size_t)a * DIM;
         for (int i = 0; i < c; i++) for (int h = 0; h < HEADS; h++) { float *r = ob + (size_t)i * IN + h * DH; const float v = gt[(a + i) * HEADS + h]; for (int k = 0; k < DH; k += 4) st(r + k, ld(r + k) * v); }
         P.to(P_NORM); L.out.mul(c, ob, IN, y, DIM, w.tmp); P.to(P_OUT); for (int i = 0; i < c * DIM; i += 4) st(xb + i, ld(xb + i) + ld(y + i)); }
-    float *hd = w.h.get((size_t)BIG * HID);
-    for (int a = 0; a < N; a += SZ.ff) { const int c = std::min(SZ.ff, N - a);
+    float *hd = w.h.get((size_t)BIG * HID); f4 top[4] = {};
+    for (int a = 0; a < S; a += FEW) { const int c = std::min(FEW, S - a);
         for (int i = 0; i < c; i++) norm(x + (size_t)(a + i) * DIM, L.g2.data(), n + i * DIM, DIM);
-        P.to(P_NORM); L.in.mul(c, n, DIM, hd, HID, w.tmp); P.to(P_IN); for (int i = 0; i < c; i++) { float *r = hd + (size_t)i * HID; for (int k = 0; k < HID; k += 4) st(r + k, ld(r + k) + ld(&L.inb[k])); gelu(r, HID); }
+        P.to(P_NORM); L.in.mul(c, n, DIM, hd, HID, w.tmp); P.to(P_IN); for (int i = 0; i < c; i++) { float *r = hd + (size_t)i * HID; gelu(r, L.inb.data(), r, HID, top); }
         P.to(P_GELU); L.ff.mul(c, hd, HID, y, DIM, w.tmp); P.to(P_FF); for (int i = 0; i < c; i++) { float *r = x + (size_t)(a + i) * DIM; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + i * DIM + k) + ld(&L.ffb[k])); } }
     P.to(P_NORM);
 }
+
+// The same in whole numbers. A sequence goes through three steps, each cut into pieces that don't depend on each other: norm and gates (a few rows
+// a piece), attention (a head a piece) and the rest (a few rows a piece). A piece works on little enough memory to stay in the cache; the results
+// don't depend on who does which.
+struct Job {
+    const Layer *L = nullptr; const Rope *R = nullptr; float *x = nullptr; size_t step = 0; int S = 0; Buf qx, sx, gate, o;
+    std::atomic<uint64_t> word{0}; std::atomic<int> done{0}; // word: which step this is, counted up; its kind (2 bits), its pieces (12) and the next one to do (12)
+    int pieces(int kind) const { return kind == 1 ? HEADS : kind ? (S + FEW - 1) / FEW : (S + ROWS - 1) / ROWS; }
+    void start(const Layer &l, const Rope &r, float *at, size_t apart, int s) { L = &l; R = &r; x = at; step = apart; S = s; int8_t *q = (int8_t *)qx.get((size_t)(S + 2) * DIM / 4); float *c = sx.get(S + 1); gate.get(S * HEADS); o.get((size_t)S * IN); memset(q + (size_t)S * DIM, 0, DIM); c[S] = 0; }
+    void open(int kind) { done.store(0); word.store(((word.load() >> 32) + 1) << 32 | (uint64_t)kind << 24 | (uint64_t)pieces(kind) << 12, std::memory_order_release); }
+    bool take(int &kind, int &i) { uint64_t v = word.load(std::memory_order_acquire); do { i = v & 4095; kind = v >> 24 & 3; if (i >= (int)(v >> 12 & 4095)) return false; } while (!word.compare_exchange_weak(v, v + 1, std::memory_order_acquire)); return true; }
+    void piece(int kind, int i, Work &w) { if (kind == 0) first(i, w); else if (kind == 1) head(i, w); else rest(i, w); done.fetch_add(1, std::memory_order_release); }
+    void first(int i, Work &w) { Part P(w.part); const int a = i * ROWS, to = std::min(S, a + ROWS); float *n = w.n.get((size_t)4 * DIM); const float *pre = L->qkv.q.pre.empty() ? nullptr : L->qkv.q.pre.data();
+        for (int t = a; t < to; t += 4) { const int c = std::min(4, to - t); float *g = gate.p + (size_t)t * HEADS;
+            for (int j = 0; j < c; j++) { float *y = n + j * DIM; int8_t *q = (int8_t *)qx.p + (size_t)(t + j) * DIM; const float m = norm(x + (t + j) * step, L->g1.data(), y, DIM); sx.p[t + j] = pre ? quant(y, pre, DIM, q) : to8(y, DIM, q, m); }
+            L->gate.mul(c, n, DIM, g, HEADS, w.tmp); for (int j = 0; j < c * HEADS; j += 4) st(g + j, vsigmoid(ld(g + j) + ld(&L->gateb[j % HEADS]))); }
+        P.to(P_NORM); }
+    void head(int h, Work &w) { Part P(w.part); Att8 &A = w.a8; A.open(S); const Mat8 &M = L->qkv.q; alignas(64) float T[ROWS][DH];
+        for (int e = 0; e < 3; e++) for (int a = 0; a < S; a += ROWS) { const int c = std::min(ROWS, S - a), from = (e * HEADS + h) * DH; float *to = e < 2 ? T[0] : A.v.p + (size_t)a * DH;
+            US->mul(M, from, from + DH, c, (const int8_t *)qx.p + (size_t)a * DIM, sx.p + a, to, DH); P.to(P_QKV);
+            if (e == 2) A.largest(a, c); else for (int i = 0; i < c; i++) { const int t = a + i; float *r = T[i]; turn(r, &R->c[t * DH / 2], &R->s[t * DH / 2]);
+                f4 m[4]; for (auto &v : m) v = all(1e-9f); for (int k = 0; k < DH; k += 16) for (int l = 0; l < 4; l++) m[l] = vmax(m[l], vabs(ld(r + k + l * 4)));
+                if (e) A.kv[t] = to8(r, DH, A.K(t), top4(m), 64); else A.qs[t] = to8(r, DH, A.Q(t), top4(m)); } // keys: +-64, so that four products fit 16 bits
+            P.to(P_NORM); }
+        US->att(A, o.p + h * DH, IN, gate.p + h, HEADS); P.to(P_ATT); }
+    void rest(int i, Work &w) { Part P(w.part); const int a = i * FEW, c = std::min(FEW, S - a); int8_t *q = (int8_t *)w.tmp.get((size_t)(FEW + 1) * HID / 4 + 16); float sc[FEW + 1], *y = w.y.get((size_t)FEW * DIM), *hd = w.h.get((size_t)FEW * HID), *T = w.tile.get(FEW * 64);
+        auto pre = [](const Weight &m) { return m.q.pre.empty() ? nullptr : m.q.pre.data(); }; auto last = [&](int k) { if (c & 1) { memset(q + (size_t)c * k, 0, k); sc[c] = 0; } };
+        for (int j = 0; j < c; j++) sc[j] = quant(o.p + (size_t)(a + j) * IN, pre(L->out), IN, q + (size_t)j * IN);
+        last(IN); P.to(P_NORM); US->mul(L->out.q, 0, DIM, c, q, sc, y, DIM); P.to(P_OUT);
+        for (int j = 0; j < c; j++) { float *r = x + (a + j) * step, n[DIM]; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + j * DIM + k)); const float m = norm(r, L->g2.data(), n, DIM); int8_t *b = q + (size_t)j * DIM; sc[j] = pre(L->in) ? quant(n, pre(L->in), DIM, b) : to8(n, DIM, b, m); }
+        last(DIM); P.to(P_NORM); f4 top[FEW][4]; for (auto &t : top) for (auto &v : t) v = all(1e-9f);
+        for (int k = 0; k < HID; k += 64) { US->mul(L->in.q, k, k + 64, c, q, sc, T, 64); P.to(P_IN); for (int j = 0; j < c; j++) gelu(T + j * 64, &L->inb[k], hd + (size_t)j * HID + k, 64, top[j]); P.to(P_GELU); }
+        for (int j = 0; j < c; j++) { const float *r = hd + (size_t)j * HID; int8_t *b = q + (size_t)j * HID; sc[j] = pre(L->ff) ? quant(r, pre(L->ff), HID, b) : to8(r, HID, b, top4(top[j])); }
+        last(HID); P.to(P_GELU); US->mul(L->ff.q, 0, DIM, c, q, sc, y, DIM); P.to(P_FF);
+        for (int j = 0; j < c; j++) { float *r = x + (a + j) * step; for (int k = 0; k < DIM; k += 4) st(r + k, ld(r + k) + ld(y + j * DIM + k) + ld(&L->ffb[k])); } P.to(P_NORM); }
+};
 static void threads(const std::function<void(int)> &f) { // the One+ keeps cores 2 and 3 for itself unless a thread asks for one
     auto g = [&f](int i) {
 #if defined(__linux__) && defined(__arm__)
@@ -463,6 +498,14 @@ static void threads(const std::function<void(int)> &f) { // the One+ keeps cores
 #endif
         f(i); };
     std::vector<std::thread> v; for (int i = 0; i < NT; i++) v.emplace_back(g, i); for (auto &t : v) t.join();
+}
+
+// count sequences of S tokens, apart from each other and with their tokens step apart. Each thread takes one after another; who finds none left helps with the others'.
+static void run8(const Layer &L, const Rope &R, std::vector<Work> &w, float *x, size_t apart, size_t step, int count, int S) {
+    static std::vector<std::unique_ptr<Job>> jobs; while ((int)jobs.size() < NT) jobs.emplace_back(new Job); std::atomic<int> a{0}, left{count};
+    threads([&](int id) { Job &J = *jobs[id]; int kind, i;
+        for (int b; (b = a++) < count;) { J.start(L, R, x + b * apart, step, S); for (int s = 0; s < 3; s++) { J.open(s); while (J.take(kind, i)) J.piece(kind, i, w[id]); while (J.done.load(std::memory_order_acquire) < J.pieces(s)) std::this_thread::yield(); } left--; }
+        while (left > 0) { bool any = false; for (int o = 1; o < NT; o++) { Job &O = *jobs[(id + o) % NT]; if (O.take(kind, i)) O.piece(kind, i, w[id]), any = true; } if (!any) std::this_thread::yield(); } });
 }
 
 struct Model {
@@ -479,25 +522,17 @@ struct Model {
         for (int i = 0; i < depth; i++) { time[i].load(file, "blk." + std::to_string(i) + ".time"); freq[i].load(file, "blk." + std::to_string(i) + ".freq"); }
         fin = file.get("final_norm.weight", DIM);
     }
-    void block(int l, float *x, int T, std::vector<Work> &w, const Rope &Rt, const Rope &Rf) { std::atomic<int> a{0};
-        a = 0; threads([&](int id) { for (int b; (b = a++) < BANDS;) { float *q = w[id].x.get((size_t)T * DIM); for (int t = 0; t < T; t++) memcpy(q + t * DIM, x + (size_t)(t * BANDS + b) * DIM, DIM * 4);
-                layer(time[l], Rt, w[id], 1, T); for (int t = 0; t < T; t++) memcpy(x + (size_t)(t * BANDS + b) * DIM, q + t * DIM, DIM * 4); } });
-            constexpr int G = 2; a = 0; threads([&](int id) { for (int t; (t = a.fetch_add(G)) < T;) { const int g = std::min(G, T - t); const size_t n = (size_t)g * BANDS * DIM; float *q = w[id].x.get((size_t)G * BANDS * DIM); memcpy(q, x + (size_t)t * BANDS * DIM, n * 4); layer(freq[l], Rf, w[id], g, BANDS); memcpy(x + (size_t)t * BANDS * DIM, q, n * 4); } });
-    }
-    void tune(const float *x, int T, std::vector<Work> &w) { // tries sizes on the first block and keeps what the processor spends least time on
-        static const Sizes tries[] = {{32, 32, 32, 32, 16}, {64, 16, 32, 16, 8}, {16, 64, 64, 16, 32}, {48, 48, 64, 32, 24}, {64, 32, 16, 16, 8}, {32, 16, 32, 8, 16}, {48, 64, 48, 16, 32}, {32, 32, 32, 32, 16}}; // here ff is third, k1024 fourth
-        const Rope Rt(T), Rf(BANDS); double best[4] = {1e9, 1e9, 1e9, 1e9}; Sizes b = SZ; puts("sizes: qkv, out, feed-forward together and its last matrix, attention; seconds of processor time");
-        for (const Sizes &t : tries) { SZ = {t.k256, t.k512, t.ff, t.k1024, t.att}; for (auto &q : w) for (double &p : q.part) p = 0; std::vector<float> y(x, x + (size_t)T * BANDS * DIM); const double t0 = now(); block(0, y.data(), T, w, Rt, Rf); const double el = now() - t0; double p[P_N] = {}; for (auto &q : w) for (int i = 0; i < P_N; i++) p[i] += q.part[i];
-            const double c[4] = {p[P_QKV], p[P_OUT], p[P_IN] + p[P_GELU] + p[P_FF], p[P_ATT]}; printf("  %2d %5.2f   %2d %5.2f   %2d %2d %5.2f   %2d %5.2f   whole block %.2f s\n", SZ.k256, c[0], SZ.k512, c[1], SZ.ff, SZ.k1024, c[2], SZ.att, c[3], el); fflush(stdout);
-            if (c[0] < best[0]) best[0] = c[0], b.k256 = SZ.k256; if (c[1] < best[1]) best[1] = c[1], b.k512 = SZ.k512; if (c[2] < best[2]) best[2] = c[2], b.ff = SZ.ff, b.k1024 = SZ.k1024; if (c[3] < best[3]) best[3] = c[3], b.att = SZ.att; }
-        SZ = b; TUNE = false; for (auto &q : w) for (double &p : q.part) p = 0; printf("kept: %d, %d, %d %d, %d\n", b.k256, b.k512, b.ff, b.k1024, b.att); fflush(stdout);
+    void block(int l, float *x, int T, std::vector<Work> &w, const Rope &Rt, const Rope &Rf) {
+        if (time[l].all8() && freq[l].all8()) { run8(time[l], Rt, w, x, DIM, BANDS * DIM, BANDS, T); run8(freq[l], Rf, w, x, BANDS * DIM, DIM, T, BANDS); return; }
+        std::atomic<int> a{0}; threads([&](int id) { for (int b; (b = a++) < BANDS;) { float *q = w[id].x.get((size_t)T * DIM); for (int t = 0; t < T; t++) memcpy(q + t * DIM, x + (size_t)(t * BANDS + b) * DIM, DIM * 4);
+                layer(time[l], Rt, w[id], T); for (int t = 0; t < T; t++) memcpy(x + (size_t)(t * BANDS + b) * DIM, q + t * DIM, DIM * 4); } });
+        a = 0; threads([&](int id) { for (int t; (t = a++) < T;) { const size_t n = (size_t)BANDS * DIM; float *q = w[id].x.get(n); memcpy(q, x + t * n, n * 4); layer(freq[l], Rf, w[id], BANDS); memcpy(x + t * n, q, n * 4); } });
     }
     // in[T][FEAT] -> x[T][BANDS][DIM]
     void body(const float *in, int T, float *x, std::vector<Work> &w) {
         const Rope Rt(T), Rf(BANDS); std::atomic<int> a{0};
         threads([&](int id) { Buf q; for (int b; (b = a++) < BANDS;) { const Split &s = split[b]; float *n = q.get((size_t)T * s.n), *y = w[id].y.get((size_t)T * DIM); for (int t = 0; t < T; t++) norm(in + (size_t)t * FEAT + start[b], s.g.data(), n + (size_t)t * s.n, s.n);
             gemm(s.w, T, n, s.n, y, DIM, w[id].tmp); for (int t = 0; t < T; t++) for (int k = 0; k < DIM; k += 4) st(x + (size_t)(t * BANDS + b) * DIM + k, ld(y + t * DIM + k) + ld(&s.b[k])); } });
-        if (TUNE) tune(x, T, w);
         for (int l = 0; l < depth; l++) block(l, x, T, w, Rt, Rf);
         a = 0; threads([&](int) { for (int t; (t = a++) < T;) for (int b = 0; b < BANDS; b++) { float *r = x + (size_t)(t * BANDS + b) * DIM; norm(r, fin.data(), r, DIM); } });
     }
@@ -591,9 +626,9 @@ static void state() {}
 #endif
 
 static void pick(bool say) { // the fastest kernel on this machine
-    Buf a(8192), x(1024); alignas(16) int32_t o[8]; int best = 0; double bt = 1e9; for (int i = 0; i < 32768; i++) ((int8_t *)a.p)[i] = (int8_t)(i % 100 - 50); memset(x.p, 1, 4096); const int8_t *A = (int8_t *)a.p, *X = (int8_t *)x.p;
-    for (int k = 0; k < (int)(sizeof kerns / sizeof *kerns); k++) { double t = 1e9; for (int n = 0; n < 5; n++) { const double b = cpu(); for (int m = 0; m < 1500; m++) kerns[k].f(8, A + (m & 7) * 1024, X + (m & 3) * 512, X + (m & 3) * 512 + 256, o, A + ((m + 1) & 7) * 1024); t = std::min(t, cpu() - b); }
-        if (say) printf("kernel %-8s %.2f billion multiply-adds a second\n", kerns[k].name, 1500. * 2048 / std::max(t, 1e-9) * 1e-9); if (t < bt) bt = t, best = k; }
+    Mat8 A; std::vector<int8_t> z(64 * 256); for (size_t i = 0; i < z.size(); i++) z[i] = (int8_t)(i % 100 - 50); A.scale.assign(64, 1e-4f); A.pack(z.data(), 64, 256); Buf q(2048), d(2048); memset(q.p, 1, 8192); const std::vector<float> sc(32, 1.f); int best = 0; double bt = 1e9;
+    for (int k = 0; k < (int)(sizeof kerns / sizeof *kerns); k++) { double t = 1e9; for (int n = 0; n < 5; n++) { const double b = cpu(); for (int m = 0; m < 6; m++) kerns[k].mul(A, 0, 64, 32, (const int8_t *)q.p, sc.data(), d.p, 64); t = std::min(t, cpu() - b); }
+        if (say) printf("kernel %-8s %.2f billion multiply-adds a second\n", kerns[k].name, 6. * 64 * 256 * 32 / std::max(t, 1e-9) * 1e-9); if (t < bt) bt = t, best = k; }
     US = &kerns[best];
 }
 // where the parts start; the last one ends with the sample
@@ -607,7 +642,7 @@ int main(int c, char **v) {
     for (int i = 4; i < c; i++) { const std::string a = v[i]; const bool more = i + 1 < c;
         if (a == "--chunk-size" && more) { if (atoi(v[++i]) != CHUNK) die("the parts must be 176400 samples long"); plain = true; }
         else if (a == "--overlap" && more) { if (atoi(v[++i]) != 1) die("the overlap must be 1"); plain = true; }
-        else if (a == "-8") USE8 = true; else if (a == "-dump") dump = true; else if (a == "-tune") TUNE = true;
+        else if (a == "-8") USE8 = true; else if (a == "-dump") dump = true;
         else if (a == "-p" && more) PART = v[++i]; else if (a == "-a" && more) ALPHA = (float)atof(v[++i]);
         else if ((a == "-cal" || a == "-c") && more) { CAL |= a == "-cal"; calf = v[++i]; }
         else if (a == "-t" && more) NT = atoi(v[++i]); else if (a == "-s" && more) only = v[++i]; else die("unknown option " + a); }
@@ -621,7 +656,7 @@ int main(int c, char **v) {
     double t0 = now(); WavIn in(v[2]); if (in.n < 1) die("the sample is empty");
     // a sample shorter than one transform is split with silence after it, which isn't written
     const int real = in.n, n = std::max(real, FFT);
-    pick(!plain); Model m(v[1]);
+    STAT = !plain; pick(!plain); Model m(v[1]);
     if (!plain) printf("model ready in %.1f s, %s weights, %d threads; %.1f s of audio\n", now() - t0, USE8 ? "8-bit" : "float", NT, real / 44100.), fflush(stdout);
     std::vector<int> want; for (int s = 0; s < STEMS; s++) if (only.empty() || ("," + only + ",").find("," + (plain ? std::to_string(s) : std::string(stem_name[s])) + ",") != std::string::npos) want.push_back(s);
     if (want.empty()) die("no such stem");

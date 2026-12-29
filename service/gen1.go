@@ -81,3 +81,12 @@ var usualChunk = func() time.Duration {
 	}
 	return 7 * time.Second // on an MPC Live III
 }()
+
+// progressEvery is how often a split tells the screen how far it is. Drawing the page takes processor time, and on a Gen1 MPC the
+// engine uses all four cores.
+var progressEvery = func() time.Duration {
+	if gen1 {
+		return time.Second
+	}
+	return 250 * time.Millisecond
+}()
