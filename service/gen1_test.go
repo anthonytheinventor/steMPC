@@ -198,3 +198,22 @@ func TestSplitGen1(t *testing.T) {
 }
 
 func stemPeak(l, r []float32) float32 { return stem{l, r}.peak() }
+
+// The list has the room an installed model takes, not the size of its download.
+func TestSizes(t *testing.T) {
+	asGen1(t)
+	s, _ := newTestService(t)
+	s.models = lineup(models, "")
+	kim := s.byID("kim-8bit")
+	s.command("open kim-8bit")
+	s.publish()
+	if !strings.Contains(s.last, "\tMel-Band Kim 8-bit\t457 MB\t") || !s.says("dsize=457 MB, kept as 233 MB") {
+		t.Fatal(s.last)
+	}
+	os.WriteFile(kim.path(s.modelDir()), nil, 0644)
+	os.Truncate(kim.path(s.modelDir()), kim.Eight)
+	s.publish()
+	if !strings.Contains(s.last, "\tMel-Band Kim 8-bit\t233 MB\t") || !s.says("dsize=233 MB") {
+		t.Fatal(s.last)
+	}
+}
