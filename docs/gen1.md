@@ -26,7 +26,7 @@ The engine that Gen2 uses, built for 32-bit as described at the end of this page
 | Peak memory | 630 MB | 89 MB | 7 times less |
 | Processor | 55 °C | 55 °C | |
 
-- Each is one run, with MPC open and idle. At that rate a 15-second sample would take the plain build about 16 minutes; that wasn't run.
+- The plain build ran once, `engine-gen1/` several times, with the MPC app open. At that rate a 15-second sample would take the plain build about 16 minutes; that wasn't run.
 - The stems differ by 40 dB or more below the mix. For that comparison the stems of `engine-gen1/` were made on a PC.
 
 The rest of this page was written before that, for anyone who wanted to try. Its times are from an MPC Live III.
